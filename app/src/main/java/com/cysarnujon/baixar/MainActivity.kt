@@ -209,7 +209,7 @@ class MainActivity : Activity() {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrEmpty()) {
-                urlInput.setText(sharedText)
+                urlInput.setText(MediaSourceRegistry.extractUrl(sharedText) ?: sharedText)
             }
         }
     }
@@ -281,7 +281,8 @@ class MainActivity : Activity() {
     }
 
     private fun startDownload(audioOnly: Boolean) {
-        val rawUrl = urlInput.text.toString().trim()
+        val rawUrl = MediaSourceRegistry.extractUrl(urlInput.text.toString())
+            ?: urlInput.text.toString().trim()
         if (rawUrl.isEmpty()) {
             statusText.text = "Cole um link primeiro."
             return
@@ -289,6 +290,24 @@ class MainActivity : Activity() {
 
         if (SpotifyLinkHandler.isSpotifyLink(rawUrl)) {
             statusText.text = "Este é um link do Spotify. Use \"Abrir link do Spotify\". O aplicativo oficial não libera a conversão de faixas protegidas para MP3."
+            return
+        }
+
+        if (!MediaSourceRegistry.isYouTubeUrl(rawUrl)) {
+            val directMedia = MediaSourceRegistry.resolveDirectMedia(rawUrl)
+            if (directMedia == null) {
+                statusText.text = "Esta fonte ainda não possui um conector compatível. O Baixar aceita links diretos de arquivos de vídeo/áudio; páginas de streaming protegidas não são convertidas."
+                return
+            }
+            if ((directMedia.kind == MediaKind.AUDIO) != audioOnly) {
+                statusText.text = if (audioOnly) {
+                    "O link informado é um vídeo. Escolha MP4 para baixá-lo."
+                } else {
+                    "O link informado é um áudio. Escolha MP3/áudio para baixá-lo."
+                }
+                return
+            }
+            startDirectDownload(rawUrl, directMedia)
             return
         }
 
@@ -349,6 +368,34 @@ class MainActivity : Activity() {
                 isDownloading = false
                 setControlsEnabled(true)
             }
+        }
+    }
+
+    private fun startDirectDownload(rawUrl: String, media: DirectMediaDescriptor) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 101)
+            statusText.text = "Permita o acesso ao armazenamento e toque no botão novamente."
+            return
+        }
+
+        try {
+            val request = DownloadManager.Request(android.net.Uri.parse(rawUrl)).apply {
+                setTitle(media.fileName)
+                setDescription("Baixando arquivo de mídia autorizado")
+                setMimeType(media.mimeType)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(false)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Baixar/" + media.fileName)
+            }
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val downloadId = manager.enqueue(request)
+            progressBar.progress = 0
+            statusText.text = "Download adicionado à fila do Android. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + media.fileName + "\nID: " + downloadId
+        } catch (e: Exception) {
+            statusText.text = "Não foi possível iniciar o download: " + e.message
         }
     }
 
