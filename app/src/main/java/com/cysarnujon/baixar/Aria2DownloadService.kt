@@ -101,7 +101,7 @@ class Aria2DownloadService : Service() {
 
         val process = ProcessBuilder(args).redirectErrorStream(true).start()
         runningProcess = process
-        val progressPattern = Regex("""(?<!\\d)(\\d{1,3})%""")
+        val progressPattern = Regex("""(?<!\d)(\d{1,3})%""")
         process.inputStream.bufferedReader().useLines { lines ->
             lines.forEach { line ->
                 val match = progressPattern.find(line)
