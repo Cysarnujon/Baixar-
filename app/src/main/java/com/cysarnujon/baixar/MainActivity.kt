@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var urlInput: EditText
     private lateinit var btnPaste: Button
     private lateinit var btnClear: Button
+    private lateinit var btnOpenSpotify: Button
     private lateinit var btnMp4: Button
     private lateinit var btnMp3: Button
     private lateinit var btnUpdate: Button
@@ -80,19 +81,19 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "Baixar YouTube"
+            text = "Baixar por link"
             textSize = 24f
             setPadding(0, 0, 0, dp(6))
         }
 
         val subtitle = TextView(this).apply {
-            text = "Cole o link abaixo e escolha MP4 (vídeo) ou MP3 (áudio). Os arquivos vão para Downloads/Baixar."
+            text = "YouTube: baixe vídeos em MP4 ou áudio em MP3. Spotify: abra links de músicas, álbuns e playlists no aplicativo oficial."
             textSize = 14f
             setPadding(0, 0, 0, dp(16))
         }
 
         urlInput = EditText(this).apply {
-            hint = "https://youtube.com/watch?v=..."
+            hint = "Cole um link do YouTube ou Spotify..."
             setSingleLine(false)
             maxLines = 3
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -123,6 +124,19 @@ class MainActivity : Activity() {
 
         actionRow.addView(btnPaste)
         actionRow.addView(btnClear)
+
+        btnOpenSpotify = Button(this).apply {
+            text = "Abrir link do Spotify"
+            setBackgroundColor(Color.parseColor("#1DB954"))
+            setTextColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+            setOnClickListener { openSpotifyLink() }
+        }
 
         btnMp4 = Button(this).apply {
             text = "Baixar Vídeo (MP4)"
@@ -180,6 +194,7 @@ class MainActivity : Activity() {
         root.addView(subtitle)
         root.addView(urlInput)
         root.addView(actionRow)
+        root.addView(btnOpenSpotify)
         root.addView(btnMp4)
         root.addView(btnMp3)
         root.addView(progressBar)
@@ -196,6 +211,21 @@ class MainActivity : Activity() {
             if (!sharedText.isNullOrEmpty()) {
                 urlInput.setText(sharedText)
             }
+        }
+    }
+
+    private fun openSpotifyLink() {
+        val rawUrl = urlInput.text.toString().trim()
+        if (!SpotifyLinkHandler.isSpotifyLink(rawUrl)) {
+            statusText.text = "Cole um link válido do Spotify primeiro."
+            return
+        }
+
+        try {
+            SpotifyLinkHandler.open(this, rawUrl)
+            statusText.text = "Abrindo conteúdo no Spotify..."
+        } catch (e: Exception) {
+            statusText.text = "Não foi possível abrir o link: ${e.message}"
         }
     }
 
@@ -254,6 +284,11 @@ class MainActivity : Activity() {
         val rawUrl = urlInput.text.toString().trim()
         if (rawUrl.isEmpty()) {
             statusText.text = "Cole um link primeiro."
+            return
+        }
+
+        if (SpotifyLinkHandler.isSpotifyLink(rawUrl)) {
+            statusText.text = "Este é um link do Spotify. Use \"Abrir link do Spotify\". O aplicativo oficial não libera a conversão de faixas protegidas para MP3."
             return
         }
 
