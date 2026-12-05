@@ -2,6 +2,7 @@ package com.cysarnujon.baixar
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
