@@ -12,6 +12,44 @@ jobs:
       - name: Baixar codigo
         uses: actions/checkout@v4
 
+      - name: Preparar aria2c Android ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="1.37.0"
+          ZIP="/tmp/aria2-${VERSION}-android-arm64.zip"
+          URL="https://github.com/aria2/aria2/releases/download/release-${VERSION}/aria2-${VERSION}-aarch64-linux-android-build1.zip"
+          curl --fail --location --retry 3 --output "$ZIP" "$URL"
+          test "$(stat -c%s "$ZIP")" -eq 2508263
+          unzip -tq "$ZIP"
+          ENTRY="$(unzip -Z1 "$ZIP" | grep -E '(^|/)aria2c$' | head -n 1)"
+          test -n "$ENTRY"
+          mkdir -p app/src/main/assets/aria2
+          unzip -p "$ZIP" "$ENTRY" > app/src/main/assets/aria2/aria2c-arm64
+          chmod 755 app/src/main/assets/aria2/aria2c-arm64
+          file app/src/main/assets/aria2/aria2c-arm64 | tee /tmp/aria2-binary-info.txt
+          grep -Eqi 'ELF 64-bit.*(ARM aarch64|aarch64)' /tmp/aria2-binary-info.txt
+          sha256sum "$ZIP" app/src/main/assets/aria2/aria2c-arm64 > /tmp/aria2-sha256.txt
+
+      - name: Disponibilizar fonte correspondente do aria2
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="1.37.0"
+          mkdir -p /tmp/aria2-source
+          curl --fail --location --retry 3 \
+            "https://github.com/aria2/aria2/releases/download/release-${VERSION}/aria2-${VERSION}.tar.xz" \
+            -o "/tmp/aria2-source/aria2-${VERSION}.tar.xz"
+          curl --fail --location --retry 3 \
+            "https://raw.githubusercontent.com/aria2/aria2/release-${VERSION}/COPYING" \
+            -o "/tmp/aria2-source/COPYING"
+          curl --fail --location --retry 3 \
+            "https://raw.githubusercontent.com/aria2/aria2/release-${VERSION}/README.android" \
+            -o "/tmp/aria2-source/README.android"
+          cp /tmp/aria2-binary-info.txt /tmp/aria2-source/
+          cp /tmp/aria2-sha256.txt /tmp/aria2-source/
+          tar -tJf "/tmp/aria2-source/aria2-${VERSION}.tar.xz" > /dev/null
+
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
@@ -31,3 +69,9 @@ jobs:
         with:
           name: baixar-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar fonte e licenças do aria2
+        uses: actions/upload-artifact@v4
+        with:
+          name: aria2-source-1.37.0
+          path: /tmp/aria2-source/
