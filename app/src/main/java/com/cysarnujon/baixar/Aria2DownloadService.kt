@@ -8,7 +8,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
@@ -22,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Locale
 
 /**
  * Runs aria2c as a foreground service so a direct-file download can continue
@@ -56,7 +54,13 @@ class Aria2DownloadService : Service() {
                 }
                 updateNotification("Download concluído: $fileName", 100, false)
             } catch (error: Exception) {
-                updateNotification("Falha no aria2c: ${error.message ?: "erro desconhecido"}", 0, false)
+                val fallbackQueued = runCatching { enqueueDownloadManagerFallback(url, fileName, mimeType) }.isSuccess
+                val message = if (fallbackQueued) {
+                    "aria2c não concluiu; DownloadManager assumiu o download."
+                } else {
+                    "Falha no download: ${error.message ?: "erro desconhecido"}"
+                }
+                updateNotification(message, 0, false)
             } finally {
                 runningProcess = null
                 stopForeground(false)
@@ -116,6 +120,23 @@ class Aria2DownloadService : Service() {
         val saved = publishToDownloads(downloaded, mimeType)
         downloaded.delete()
         return saved
+    }
+
+    private fun enqueueDownloadManagerFallback(url: String, fileName: String, mimeType: String) {
+        val request = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+            setTitle(fileName)
+            setDescription("Download retomado pelo DownloadManager do Android")
+            setMimeType(mimeType)
+            setAllowedOverMetered(true)
+            setAllowedOverRoaming(false)
+            setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_DOWNLOADS,
+                "Baixar/$fileName"
+            )
+        }
+        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        manager.enqueue(request)
     }
 
     private fun installExecutable(): File {
