@@ -381,6 +381,17 @@ class MainActivity : Activity() {
             return
         }
 
+        if (Aria2DownloadService.isSupported(this)) {
+            try {
+                Aria2DownloadService.start(this, rawUrl, media)
+                statusText.text = "Download enviado ao aria2c. Ele continuará em segundo plano e mostrará o progresso nas notificações."
+                progressBar.progress = 0
+                return
+            } catch (e: Exception) {
+                statusText.text = "Não foi possível iniciar o aria2c; tentando o DownloadManager: ${e.message}"
+            }
+        }
+
         try {
             val request = DownloadManager.Request(android.net.Uri.parse(rawUrl)).apply {
                 setTitle(media.fileName)
