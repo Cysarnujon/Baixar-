@@ -286,6 +286,10 @@ class MainActivity : Activity() {
                 engineReady = true
                 setControlsEnabled(true)
                 statusText.text = "Pronto! Cole o link e escolha MP4 ou MP3."
+                // Mantem o yt-dlp atualizado sozinho (o YouTube quebra versoes velhas).
+                scope.launch(Dispatchers.IO) {
+                    runCatching { YoutubeDL.getInstance().updateYoutubeDL(applicationContext) }
+                }
             } catch (e: Exception) {
                 statusText.text = "Erro ao iniciar motor: ${e.message}"
             }
@@ -378,13 +382,43 @@ class MainActivity : Activity() {
                         }
                     }
 
-                    YoutubeDL.getInstance().execute(request, null) { progress, etaInSeconds, _ ->
+                    try {
+                        YoutubeDL.getInstance().execute(request, null) { progress, etaInSeconds, _ ->
                         runOnUiThread {
                             if (progress >= 0f) {
                                 progressBar.progress = progress.toInt().coerceIn(0, 100)
                                 statusText.text = "Baixando: ${progress.toInt()}% (restante: ${etaInSeconds}s)"
                             } else {
                                 statusText.text = "Processando / convertendo..."
+                            }
+                        }
+                        }
+                    } catch (primeiraFalha: Exception) {
+                        // YouTube recusou (ex.: HTTP 400): atualiza o motor e tenta
+                        // uma vez com outros clientes do player.
+                        runCatching { YoutubeDL.getInstance().updateYoutubeDL(applicationContext) }
+                        val retry = YoutubeDLRequest(rawUrl).apply {
+                            addOption("--no-playlist")
+                            addOption("--windows-filenames")
+                            addOption("--extractor-args", "youtube:player_client=android,ios,web")
+                            addOption("-o", "${workDir.absolutePath}/%(title).80B.%(ext)s")
+                            if (audioOnly) {
+                                addOption("-x")
+                                addOption("--audio-format", "mp3")
+                                addOption("--audio-quality", "0")
+                            } else {
+                                addOption("-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best")
+                                addOption("--merge-output-format", "mp4")
+                            }
+                        }
+                        YoutubeDL.getInstance().execute(retry, null) { progress, etaInSeconds, _ ->
+                            runOnUiThread {
+                                if (progress >= 0f) {
+                                    progressBar.progress = progress.toInt().coerceIn(0, 100)
+                                    statusText.text = "Baixando: ${progress.toInt()}% (restante: ${etaInSeconds}s)"
+                                } else {
+                                    statusText.text = "Processando / convertendo..."
+                                }
                             }
                         }
                     }
@@ -410,7 +444,7 @@ class MainActivity : Activity() {
                 )
                 mostrarHistorico()
             } catch (e: Exception) {
-                statusText.text = "Erro no download: ${e.message}"
+                statusText.text = mensagemErroCurta(e)
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = android.view.View.VISIBLE
             } finally {
@@ -418,6 +452,19 @@ class MainActivity : Activity() {
                 isDownloading = false
                 setControlsEnabled(true)
             }
+        }
+    }
+
+    private fun mensagemErroCurta(e: Exception): String {
+        val msg = e.message.orEmpty()
+        return when {
+            msg.contains("Precondition check failed") || msg.contains("HTTP Error 400") ->
+                "O YouTube recusou o download agora. Toque em Tentar de novo."
+            msg.contains("HTTP Error 403") || msg.contains("Sign in to confirm") ->
+                "O YouTube bloqueou este download. Toque em Tentar de novo mais tarde."
+            msg.contains("Video unavailable") || msg.contains("Private video") ->
+                "Este video nao esta disponivel ou e privado."
+            else -> "Nao foi possivel baixar. Toque em Tentar de novo."
         }
     }
 
