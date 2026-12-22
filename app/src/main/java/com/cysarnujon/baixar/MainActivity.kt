@@ -8,6 +8,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -31,9 +32,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -86,11 +89,17 @@ class MainActivity : Activity() {
 
     private var videoPlayer: MediaPlayer? = null
     private var caixaPlayerAtiva: FrameLayout? = null
-    private var botaoPlayVideo: TextView? = null
+    private var botaoPlayVideo: ImageView? = null
     private var barraVideo: SeekBar? = null
     private var tempoVideo: TextView? = null
     private var audioPlayer: MediaPlayer? = null
-    private var audioOverlay: TextView? = null
+    private var audioOverlay: ImageView? = null
+    private var videoPreparado = false
+    private var emTelaCheia = false
+    private var caixaPaiOriginal: ViewGroup? = null
+    private var caixaIndiceOriginal = 0
+    private var caixaParamsOriginal: ViewGroup.LayoutParams? = null
+    private var iconeTelaCheia: ImageView? = null
     private lateinit var cartaoEstado: LinearLayout
     private lateinit var rolagem: ScrollView
     private val relogio = Handler(Looper.getMainLooper())
@@ -136,10 +145,12 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        if (videoPlayer?.isPlaying == true) { videoPlayer?.pause(); botaoPlayVideo?.text = "▶" }
+        if (videoPlayer?.isPlaying == true) {
+            videoPlayer?.pause(); botaoPlayVideo?.setImageResource(R.drawable.ic_play)
+        }
         if (audioPlayer?.isPlaying == true) {
             audioPlayer?.pause()
-            audioOverlay?.text = "▶"
+            audioOverlay?.setImageResource(R.drawable.ic_play)
         }
     }
 
@@ -165,6 +176,24 @@ class MainActivity : Activity() {
         GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, cores).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(raio).toFloat()
+        }
+
+    // Icone de verdade (vetor) ao lado do texto do botao. Nada de emoji.
+    private fun iconeNoBotao(botao: Button, recurso: Int, cor: Int = TEXTO, tamanho: Int = 20) {
+        val icone = resources.getDrawable(recurso, theme).mutate()
+        icone.setTint(cor)
+        icone.setBounds(0, 0, dp(tamanho), dp(tamanho))
+        botao.setCompoundDrawables(icone, null, null, null)
+        botao.compoundDrawablePadding = dp(8)
+    }
+
+    private fun iconeSolto(recurso: Int, cor: Int, tamanho: Int, fundo: GradientDrawable? = null): ImageView =
+        ImageView(this).apply {
+            setImageResource(recurso)
+            setColorFilter(cor)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            if (fundo != null) background = fundo
+            layoutParams = LinearLayout.LayoutParams(dp(tamanho), dp(tamanho))
         }
 
     private fun botao(
@@ -199,16 +228,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logo = TextView(this).apply {
-            text = "⬇"
-            textSize = 38f
-            setTextColor(Color.parseColor("#19D3B4"))
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(58))
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
         }
         val titulos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
+            setPadding(dp(10), 0, 0, 0)
         }
         val linhaNome = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -223,7 +250,7 @@ class MainActivity : Activity() {
         linhaNome.addView(TextView(this).apply {
             text = "PRO"
             textSize = 12f
-            setTextColor(TEXTO)
+            setTextColor(Color.parseColor("#C4B5FD"))
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             background = arredondado(Color.parseColor("#0B1220"), 7, ROXO)
@@ -236,23 +263,24 @@ class MainActivity : Activity() {
         titulos.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         titulos.addView(linhaNome)
         titulos.addView(TextView(this).apply {
-            text = "Motor yt-dlp"
+            text = "YT-DLP Engine"
             textSize = 14f
             setTextColor(APAGADO)
         })
         cabecalho.addView(logo)
         cabecalho.addView(titulos)
-        fun botaoTopo(simbolo: String, acao: () -> Unit) = TextView(this).apply {
-            text = simbolo
-            textSize = 21f
-            setTextColor(TEXTO)
-            gravity = Gravity.CENTER
+        fun botaoTopo(recurso: Int, acao: () -> Unit) = ImageView(this).apply {
+            setImageResource(recurso)
+            setColorFilter(Color.parseColor("#C9D4E3"))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(11), dp(11), dp(11), dp(11))
             background = arredondado(CARTAO, 12, BORDA)
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginStart = dp(10) }
+            elevation = dp(3).toFloat()
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) }
             setOnClickListener { acao() }
         }
-        cabecalho.addView(botaoTopo("⚙") { abrirConfiguracoes() })
-        cabecalho.addView(botaoTopo("⬇") {
+        cabecalho.addView(botaoTopo(R.drawable.ic_settings) { abrirConfiguracoes() })
+        cabecalho.addView(botaoTopo(R.drawable.ic_download) {
             rolagem.post { rolagem.smoothScrollTo(0, historicoBox.top) }
         })
         root.addView(cabecalho)
@@ -264,7 +292,8 @@ class MainActivity : Activity() {
         // Cartao do link: campo + colar/limpar.
         val cartaoLink = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = arredondado(CARTAO, 18, BORDA)
+            background = arredondado(CARTAO, 18, Color.parseColor("#2E3D52"))
+            elevation = dp(4).toFloat()
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         urlInput = EditText(this).apply {
@@ -276,10 +305,22 @@ class MainActivity : Activity() {
             maxLines = 3
             minHeight = dp(58)
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(46), dp(10), dp(46), dp(10))
             background = arredondado(CAMPO, 12, BORDA)
         }
-        cartaoLink.addView(urlInput)
+        val caixaCampo = FrameLayout(this)
+        caixaCampo.addView(urlInput)
+        caixaCampo.addView(iconeSolto(R.drawable.ic_link, APAGADO, 22).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or Gravity.START)
+                .apply { marginStart = dp(14) }
+        })
+        caixaCampo.addView(iconeSolto(R.drawable.ic_mic, APAGADO, 22).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL or Gravity.END)
+                .apply { marginEnd = dp(6) }
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setOnClickListener { ditarLink() }
+        })
+        cartaoLink.addView(caixaCampo)
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -288,13 +329,17 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        btnPaste = botao("▣  Colar link", arredondado(Color.parseColor("#14222F"), 12, Color.parseColor("#24384D")), 50, 14f).apply {
-            setTextColor(Color.parseColor("#8FC1F2"))
+        btnPaste = botao("Colar link", arredondado(Color.parseColor("#101B28"), 12, Color.parseColor("#2A4A66")), 50, 14f).apply {
+            setTextColor(Color.parseColor("#A9D1F5"))
+            iconeNoBotao(this, R.drawable.ic_paste, Color.parseColor("#A9D1F5"), 19)
+            elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(6) }
             setOnClickListener { pasteFromClipboard() }
         }
-        btnClear = botao("🗑  Limpar", arredondado(Color.parseColor("#251619"), 12, Color.parseColor("#4D2430")), 50, 14f).apply {
-            setTextColor(Color.parseColor("#F0939B"))
+        btnClear = botao("Limpar", arredondado(Color.parseColor("#1D1216"), 12, Color.parseColor("#5A2A33")), 50, 14f).apply {
+            setTextColor(Color.parseColor("#F2A0A8"))
+            iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 19)
+            elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) }
             setOnClickListener { urlInput.setText("") }
         }
@@ -304,7 +349,8 @@ class MainActivity : Activity() {
         root.addView(cartaoLink)
 
         // Um botao so: abre a barra com as opcoes MP4/MP3 e recolhe.
-        btnBaixar = botao("Baixar  ▾", gradiente(intArrayOf(AZUL, ROXO)), 60, 17f).apply {
+        btnBaixar = botao("Baixar", gradiente(intArrayOf(AZUL, ROXO)), 60, 17f).apply {
+            elevation = dp(5).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
             ).apply { topMargin = dp(18) }
@@ -316,13 +362,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("▶  Baixar vídeo (MP4)   HD", arredondado(AZUL), 56, 15f).apply {
+        btnMp4 = botao("Baixar vídeo (MP4)   HD", arredondado(AZUL), 56, 15f).apply {
+            iconeNoBotao(this, R.drawable.ic_video)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("♪  Baixar áudio (MP3)   320kbps", arredondado(VERDE), 56, 15f).apply {
+        btnMp3 = botao("Baixar áudio (MP3)   320kbps", arredondado(VERDE), 56, 15f).apply {
+            iconeNoBotao(this, R.drawable.ic_headphones)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
             ).apply { topMargin = dp(10) }
@@ -376,7 +424,8 @@ class MainActivity : Activity() {
         }
         root.addView(btnRetry)
 
-        btnUpdate = botao("↻  Atualizar motor (yt-dlp)", arredondado(CARTAO, 14, BORDA), 54, 14f).apply {
+        btnUpdate = botao("Atualizar motor (yt-dlp)", arredondado(CARTAO, 14, BORDA), 54, 14f).apply {
+            iconeNoBotao(this, R.drawable.ic_refresh, Color.parseColor("#C9D4E3"), 19)
             isEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
@@ -403,7 +452,7 @@ class MainActivity : Activity() {
         btnVerTudo = TextView(this).apply {
             text = "Ver tudo"
             textSize = 15f
-            setTextColor(AZUL)
+            setTextColor(APAGADO)
             setPadding(dp(8), dp(6), dp(2), dp(6))
             setOnClickListener {
                 historicoExpandido = !historicoExpandido
@@ -418,12 +467,47 @@ class MainActivity : Activity() {
 
         scroll.addView(root)
         setContentView(scroll)
+        alternarOpcoes(false)
     }
 
     private fun alternarOpcoes(abrir: Boolean = !opcoesAbertas) {
         opcoesAbertas = abrir
         opcoesBox.visibility = if (abrir) View.VISIBLE else View.GONE
-        btnBaixar.text = if (abrir) "Baixar  ▴" else "Baixar  ▾"
+        val baixar = resources.getDrawable(R.drawable.ic_download, theme).mutate()
+        baixar.setTint(TEXTO); baixar.setBounds(0, 0, dp(21), dp(21))
+        val seta = resources.getDrawable(
+            if (abrir) R.drawable.ic_expand_less else R.drawable.ic_expand_more, theme
+        ).mutate()
+        seta.setTint(TEXTO); seta.setBounds(0, 0, dp(21), dp(21))
+        btnBaixar.setCompoundDrawables(baixar, null, seta, null)
+        btnBaixar.compoundDrawablePadding = dp(8)
+    }
+
+    private fun ditarLink() {
+        runCatching {
+            startActivityForResult(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale o link")
+                }, 77
+            )
+        }.onFailure { mostrarEstado("Ditado por voz não está disponível neste aparelho.") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77 && resultCode == RESULT_OK) {
+            val falado = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (falado.isNotEmpty()) urlInput.setText(falado)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (emTelaCheia) alternarTelaCheia() else super.onBackPressed()
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -453,7 +537,7 @@ class MainActivity : Activity() {
                 }
                 engineReady = true
                 setControlsEnabled(true)
-                statusText.text = "✓  Pronto! Cole o link e toque em Baixar."
+                statusText.text = "Pronto! Cole o link e toque em Baixar."
                 // Mantem o yt-dlp atualizado sozinho, mas so 1x por dia:
                 // atualizar a cada abertura competia com o download e demorava.
                 val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
@@ -485,7 +569,7 @@ class MainActivity : Activity() {
                 }
                 getSharedPreferences("baixar", Context.MODE_PRIVATE).edit()
                     .putLong("motor_atualizado_em", System.currentTimeMillis()).apply()
-                avisoBreve("✓  Motor atualizado.")
+                avisoBreve("Motor atualizado.")
             } catch (e: Exception) {
                 statusText.text = "Não foi possível atualizar: ${e.message}"
             } finally {
@@ -607,7 +691,7 @@ class MainActivity : Activity() {
                 }
 
                 progressBar.progress = 100
-                avisoBreve("✓  Concluído! Salvo em " + savedPath.substringBeforeLast('/'))
+                avisoBreve("Concluído! Salvo em " + savedPath.substringBeforeLast('/'))
                 Historico.adicionar(
                     this@MainActivity,
                     ItemHistorico(
@@ -749,7 +833,7 @@ class MainActivity : Activity() {
         pararPlayers()
         historicoBox.removeAllViews()
         val itens = Historico.listar(this)
-        btnVerTudo.visibility = if (itens.size > 5) View.VISIBLE else View.GONE
+        btnVerTudo.visibility = if (itens.isNotEmpty()) View.VISIBLE else View.GONE
         btnVerTudo.text = if (historicoExpandido) "Ver menos" else "Ver tudo (" + itens.size + ")"
         if (itens.isEmpty()) {
             historicoBox.addView(TextView(this).apply {
@@ -775,19 +859,24 @@ class MainActivity : Activity() {
         relogio.removeCallbacks(esconderAviso)
         cartaoEstado.visibility = View.VISIBLE
         statusText.text = texto
+        val visto = resources.getDrawable(R.drawable.ic_check, theme).mutate()
+        visto.setTint(VERDE); visto.setBounds(0, 0, dp(20), dp(20))
+        statusText.setCompoundDrawables(visto, null, null, null)
+        statusText.compoundDrawablePadding = dp(8)
         relogio.postDelayed(esconderAviso, 3500)
     }
 
     private fun mostrarEstado(texto: String) {
         relogio.removeCallbacks(esconderAviso)
         cartaoEstado.visibility = View.VISIBLE
+        statusText.setCompoundDrawables(null, null, null, null)
         statusText.text = texto
     }
 
     private fun abrirConfiguracoes() {
         AlertDialog.Builder(this)
             .setTitle("Configurações")
-            .setItems(arrayOf("Atualizar motor (yt-dlp)", "Versão 1.4")) { _, qual ->
+            .setItems(arrayOf("Atualizar motor (yt-dlp)", "Versão 1.5")) { _, qual ->
                 if (qual == 0) updateEngine()
             }
             .show()
@@ -797,7 +886,8 @@ class MainActivity : Activity() {
         val ehVideo = item.mimeType.startsWith("video")
         val cartao = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = arredondado(CARTAO, 18, BORDA)
+            background = arredondado(CARTAO, 18, Color.parseColor("#2E3D52"))
+            elevation = dp(4).toFloat()
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -834,20 +924,21 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        val simbolo = TextView(this).apply {
-            text = if (ehVideo) "" else "♪"
-            textSize = 30f
-            setTextColor(TEXTO)
-            gravity = Gravity.CENTER
+        val simbolo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_music)
+            setColorFilter(TEXTO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            visibility = if (ehVideo) View.GONE else View.VISIBLE
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        val play = TextView(this).apply {
-            text = "▶"
-            textSize = 16f
-            setTextColor(TEXTO)
-            gravity = Gravity.CENTER
+        val play = ImageView(this).apply {
+            setImageResource(R.drawable.ic_play)
+            setColorFilter(TEXTO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(9), dp(9), dp(9), dp(9))
             background = arredondado(Color.parseColor("#B3000000"), 20)
             layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER)
         }
@@ -916,22 +1007,25 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
                 setOnClickListener { acao() }
             }
-        val abrir = botaoItem("▶ Abrir", arredondado(CAMPO, 10, BORDA), TEXTO) { abrirItem(item) }
-        val compartilhar = botaoItem("↗ Compartilhar", arredondado(CAMPO, 10, BORDA), TEXTO) {
+        val abrir = botaoItem("ABRIR", arredondado(CAMPO, 10, BORDA), TEXTO) { abrirItem(item) }
+            .apply { iconeNoBotao(this, R.drawable.ic_play, TEXTO, 16) }
+        val compartilhar = botaoItem("COMPARTILHAR", arredondado(CAMPO, 10, BORDA), TEXTO) {
             compartilharItem(item)
         }.apply {
+            iconeNoBotao(this, R.drawable.ic_share, TEXTO, 16)
+            textSize = 11f
             (layoutParams as LinearLayout.LayoutParams).apply {
                 marginStart = dp(8); marginEnd = dp(8)
             }
         }
         val apagar = botaoItem(
-            "🗑 Apagar",
+            "APAGAR",
             arredondado(Color.parseColor("#2A1518"), 10, Color.parseColor("#5A2730")),
             Color.parseColor("#F0939B")
         ) {
             Historico.remover(this, item)
             mostrarHistorico()
-        }
+        }.apply { iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 16) }
         linha.addView(abrir)
         linha.addView(compartilhar)
         linha.addView(apagar)
@@ -961,7 +1055,7 @@ class MainActivity : Activity() {
     private fun carregarMiniatura(
         item: ItemHistorico,
         capa: ImageView,
-        simbolo: TextView,
+        simbolo: ImageView,
         duracao: TextView,
         tamanho: TextView
     ) {
@@ -1038,7 +1132,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun tocarItem(item: ItemHistorico, caixaPlayer: FrameLayout, play: TextView) {
+    private fun tocarItem(item: ItemHistorico, caixaPlayer: FrameLayout, play: ImageView) {
         val uri = uriDoItem(item)
         if (uri == null) {
             mostrarEstado("Arquivo ainda não achado em Downloads. Se o download acabou de começar, espere terminar.")
@@ -1048,9 +1142,9 @@ class MainActivity : Activity() {
             val atual = audioPlayer
             if (atual != null && audioOverlay === play) {
                 if (atual.isPlaying) {
-                    atual.pause(); play.text = "▶"
+                    atual.pause(); play.setImageResource(R.drawable.ic_play)
                 } else {
-                    atual.start(); play.text = "⏸"
+                    atual.start(); play.setImageResource(R.drawable.ic_pause)
                 }
                 return
             }
@@ -1059,11 +1153,11 @@ class MainActivity : Activity() {
                 audioPlayer = MediaPlayer().apply {
                     setDataSource(this@MainActivity, uri)
                     setOnPreparedListener { it.start() }
-                    setOnCompletionListener { play.text = "▶" }
+                    setOnCompletionListener { play.setImageResource(R.drawable.ic_play) }
                     prepareAsync()
                 }
                 audioOverlay = play
-                play.text = "⏸"
+                play.setImageResource(R.drawable.ic_pause)
             } catch (e: Exception) {
                 mostrarEstado("Não foi possível tocar este áudio aqui. Use Abrir.")
             }
@@ -1074,9 +1168,9 @@ class MainActivity : Activity() {
         if (videoPlayer != null && caixaPlayerAtiva === caixaPlayer) {
             val mp = videoPlayer!!
             if (mp.isPlaying) {
-                mp.pause(); botaoPlayVideo?.text = "▶"
+                mp.pause(); botaoPlayVideo?.setImageResource(R.drawable.ic_play)
             } else {
-                mp.start(); botaoPlayVideo?.text = "⏸"
+                mp.start(); botaoPlayVideo?.setImageResource(R.drawable.ic_pause)
             }
             return
         }
@@ -1106,20 +1200,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        fun controle(simbolo: String, acao: () -> Unit) = TextView(this).apply {
-            text = simbolo
-            textSize = 20f
-            setTextColor(TEXTO)
-            gravity = Gravity.CENTER
+        fun controle(recurso: Int, acao: () -> Unit) = ImageView(this).apply {
+            setImageResource(recurso)
+            setColorFilter(TEXTO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(11), dp(9), dp(11), dp(9))
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(44))
             setOnClickListener { acao() }
         }
-        val btnPlay = controle("⏸") {
+        val btnPlay = controle(R.drawable.ic_pause) {
             val mp = videoPlayer ?: return@controle
             if (mp.isPlaying) {
-                mp.pause(); botaoPlayVideo?.text = "▶"
+                mp.pause(); botaoPlayVideo?.setImageResource(R.drawable.ic_play)
             } else {
-                mp.start(); botaoPlayVideo?.text = "⏸"
+                mp.start(); botaoPlayVideo?.setImageResource(R.drawable.ic_pause)
             }
         }
         botaoPlayVideo = btnPlay
@@ -1129,16 +1223,21 @@ class MainActivity : Activity() {
             setTextColor(TEXTO)
             setPadding(dp(8), 0, 0, 0)
         }
-        linhaControles.addView(controle("⏮") {
+        linhaControles.addView(controle(R.drawable.ic_prev) {
             videoPlayer?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) }
         })
         linhaControles.addView(btnPlay)
-        linhaControles.addView(controle("⏭") {
+        linhaControles.addView(controle(R.drawable.ic_next) {
             videoPlayer?.let {
                 it.seekTo((it.currentPosition + 10_000).coerceAtMost(it.duration))
             }
         })
         linhaControles.addView(tempoVideo)
+        linhaControles.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+        iconeTelaCheia = controle(R.drawable.ic_fullscreen) { alternarTelaCheia() }
+        linhaControles.addView(iconeTelaCheia)
         controles.addView(linhaControles)
         barraVideo = SeekBar(this).apply {
             max = 0
@@ -1161,19 +1260,22 @@ class MainActivity : Activity() {
 
         val mp = MediaPlayer()
         videoPlayer = mp
+        videoPreparado = false
         textura.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(superficie: SurfaceTexture, largura: Int, altura: Int) {
                 runCatching {
                     mp.setSurface(Surface(superficie))
+                    if (videoPreparado) return@runCatching
                     mp.setDataSource(this@MainActivity, uri)
                     mp.setOnPreparedListener { pronto ->
+                        videoPreparado = true
                         barraVideo?.max = pronto.duration
                         ajustarTextura(textura, pronto.videoWidth, pronto.videoHeight)
                         pronto.start()
                         relogio.removeCallbacks(atualizarBarra)
                         relogio.post(atualizarBarra)
                     }
-                    mp.setOnCompletionListener { botaoPlayVideo?.text = "▶" }
+                    mp.setOnCompletionListener { botaoPlayVideo?.setImageResource(R.drawable.ic_play) }
                     mp.setOnErrorListener { _, _, _ ->
                         mostrarEstado("Não foi possível tocar este vídeo aqui. Use Abrir.")
                         true
@@ -1186,7 +1288,7 @@ class MainActivity : Activity() {
             override fun onSurfaceTextureSizeChanged(superficie: SurfaceTexture, largura: Int, altura: Int) {
                 videoPlayer?.let { ajustarTextura(textura, it.videoWidth, it.videoHeight) }
             }
-            override fun onSurfaceTextureDestroyed(superficie: SurfaceTexture): Boolean = true
+            override fun onSurfaceTextureDestroyed(superficie: SurfaceTexture): Boolean = false
             override fun onSurfaceTextureUpdated(superficie: SurfaceTexture) {}
         }
     }
@@ -1210,7 +1312,48 @@ class MainActivity : Activity() {
         textura.setTransform(matriz)
     }
 
+    private fun alternarTelaCheia() {
+        val caixa = caixaPlayerAtiva ?: return
+        if (!emTelaCheia) {
+            caixaPaiOriginal = caixa.parent as? ViewGroup
+            caixaIndiceOriginal = caixaPaiOriginal?.indexOfChild(caixa) ?: 0
+            caixaParamsOriginal = caixa.layoutParams
+            caixaPaiOriginal?.removeView(caixa)
+            val decor = window.decorView as ViewGroup
+            decor.addView(
+                caixa,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            caixa.setBackgroundColor(Color.BLACK)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            iconeTelaCheia?.setImageResource(R.drawable.ic_fullscreen_exit)
+            emTelaCheia = true
+        } else {
+            (caixa.parent as? ViewGroup)?.removeView(caixa)
+            caixaPaiOriginal?.addView(caixa, caixaIndiceOriginal, caixaParamsOriginal)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            iconeTelaCheia?.setImageResource(R.drawable.ic_fullscreen)
+            emTelaCheia = false
+        }
+        caixa.post {
+            val textura = caixa.getChildAt(0) as? TextureView
+            val mp = videoPlayer
+            if (textura != null && mp != null) {
+                runCatching { ajustarTextura(textura, mp.videoWidth, mp.videoHeight) }
+            }
+        }
+    }
+
     private fun pararPlayers() {
+        if (emTelaCheia) alternarTelaCheia()
         relogio.removeCallbacks(atualizarBarra)
         runCatching { videoPlayer?.release() }
         videoPlayer = null
@@ -1222,7 +1365,7 @@ class MainActivity : Activity() {
         tempoVideo = null
         runCatching { audioPlayer?.release() }
         audioPlayer = null
-        audioOverlay?.text = "▶"
+        audioOverlay?.setImageResource(R.drawable.ic_play)
         audioOverlay = null
     }
 
