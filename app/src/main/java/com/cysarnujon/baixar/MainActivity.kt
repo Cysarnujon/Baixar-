@@ -27,6 +27,15 @@ import android.provider.OpenableColumns
 import android.util.Size
 import android.widget.SeekBar
 import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.StatFs
+import android.provider.DocumentsContract
+import android.text.Editable
+import android.text.TextWatcher
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -85,6 +94,20 @@ class MainActivity : Activity() {
     private lateinit var historicoBox: LinearLayout
     private lateinit var btnVerTudo: TextView
     private var ultimoAudioOnly: Boolean? = null
+    private var qualidadeIdx = 0
+    private var baixarLegenda = false
+    private var baixarPlaylist = false
+    private var trechoInicio = ""
+    private var trechoFim = ""
+    private var nomePersonalizado = ""
+    private var buscaHistorico = ""
+    private val filaDownloads = ArrayDeque<Pair<String, Boolean>>()
+    private lateinit var btnQualidade: Button
+    private lateinit var btnLegenda: Button
+    private lateinit var btnPlaylist: Button
+    private lateinit var btnTrecho: Button
+    private lateinit var btnNome: Button
+    private lateinit var btnFila: Button
     private var ultimaUriSalva: String? = null
 
     private var videoPlayer: MediaPlayer? = null
@@ -120,9 +143,9 @@ class MainActivity : Activity() {
 
     companion object {
         private val FUNDO = Color.BLACK
-        private val CARTAO = Color.parseColor("#10151C")
-        private val CAMPO = Color.parseColor("#171E27")
-        private val BORDA = Color.parseColor("#26313F")
+        private val CARTAO = Color.parseColor("#121922")
+        private val CAMPO = Color.parseColor("#1A232F")
+        private val BORDA = Color.parseColor("#33445A")
         private val TEXTO = Color.parseColor("#F2F6FC")
         private val APAGADO = Color.parseColor("#8B98A8")
         private val AZUL = Color.parseColor("#2F7CF6")
@@ -135,6 +158,7 @@ class MainActivity : Activity() {
         buildUi()
         mostrarHistorico()
         handleShareIntent(intent)
+        pedirPermissaoNotificacao()
         initEngine()
     }
 
@@ -231,7 +255,7 @@ class MainActivity : Activity() {
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_logo)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
         }
         val titulos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -263,7 +287,7 @@ class MainActivity : Activity() {
         titulos.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         titulos.addView(linhaNome)
         titulos.addView(TextView(this).apply {
-            text = "YT-DLP Engine"
+            text = "YT-DLP Engine v2026.12"
             textSize = 14f
             setTextColor(APAGADO)
         })
@@ -349,7 +373,7 @@ class MainActivity : Activity() {
         root.addView(cartaoLink)
 
         // Um botao so: abre a barra com as opcoes MP4/MP3 e recolhe.
-        btnBaixar = botao("Baixar", gradiente(intArrayOf(AZUL, ROXO)), 60, 17f).apply {
+        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#1D6FF2"), Color.parseColor("#2F8CFF"))), 60, 17f).apply {
             elevation = dp(5).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
@@ -362,14 +386,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)   HD", arredondado(AZUL), 56, 15f).apply {
+        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#1D6FF2"), Color.parseColor("#2F8CFF"))), 56, 15f).apply {
             iconeNoBotao(this, R.drawable.ic_video)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)   320kbps", arredondado(VERDE), 56, 15f).apply {
+        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#0B9B6C"), Color.parseColor("#12C48B"))), 56, 15f).apply {
             iconeNoBotao(this, R.drawable.ic_headphones)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
@@ -378,6 +402,56 @@ class MainActivity : Activity() {
         }
         opcoesBox.addView(btnMp4)
         opcoesBox.addView(btnMp3)
+        fun botaoOpcao(rotulo: String, acao: () -> Unit): Button =
+            botao(rotulo, arredondado(CAMPO, 10, BORDA), 44, 12f).apply {
+                isAllCaps = false
+                setTextColor(Color.parseColor("#C9D4E3"))
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+                setOnClickListener { acao() }
+            }
+        val linhaOpcoes1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        btnQualidade = botaoOpcao("Qualidade: Auto") {
+            qualidadeIdx = (qualidadeIdx + 1) % 5
+            atualizarRotulosOpcoes()
+        }
+        btnLegenda = botaoOpcao("Legenda: Não") {
+            baixarLegenda = !baixarLegenda
+            atualizarRotulosOpcoes()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            }
+        }
+        btnPlaylist = botaoOpcao("Playlist: Não") {
+            baixarPlaylist = !baixarPlaylist
+            atualizarRotulosOpcoes()
+        }
+        linhaOpcoes1.addView(btnQualidade)
+        linhaOpcoes1.addView(btnLegenda)
+        linhaOpcoes1.addView(btnPlaylist)
+        opcoesBox.addView(linhaOpcoes1)
+        val linhaOpcoes2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        btnTrecho = botaoOpcao("Trecho") { dialogoTrecho() }
+        btnNome = botaoOpcao("Renomear") { dialogoNome() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            }
+        }
+        btnFila = botaoOpcao("Fila (0)") { adicionarFila() }
+        linhaOpcoes2.addView(btnTrecho)
+        linhaOpcoes2.addView(btnNome)
+        linhaOpcoes2.addView(btnFila)
+        opcoesBox.addView(linhaOpcoes2)
         root.addView(opcoesBox)
 
         // Estado em cartao, como na foto.
@@ -419,7 +493,11 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(12) }
             setOnClickListener {
                 visibility = View.GONE
-                ultimoAudioOnly?.let { startDownload(it) }
+                if (filaDownloads.isEmpty()) {
+                    ultimoAudioOnly?.let { startDownload(it) }
+                } else {
+                    processarFila()
+                }
             }
         }
         root.addView(btnRetry)
@@ -462,6 +540,33 @@ class MainActivity : Activity() {
         linhaHistorico.addView(btnVerTudo)
         root.addView(linhaHistorico)
 
+        val campoBusca = EditText(this).apply {
+            hint = "Buscar no histórico pelo nome..."
+            setHintTextColor(APAGADO)
+            setTextColor(TEXTO)
+            textSize = 15f
+            setSingleLine(true)
+            setPadding(dp(46), dp(8), dp(14), dp(8))
+            background = arredondado(CAMPO, 12, BORDA)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+            ).apply { bottomMargin = dp(12) }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {
+                    buscaHistorico = t?.toString()?.trim().orEmpty()
+                    mostrarHistorico()
+                }
+                override fun afterTextChanged(t: Editable?) {}
+            })
+        }
+        val caixaBusca = FrameLayout(this)
+        caixaBusca.addView(campoBusca)
+        caixaBusca.addView(iconeSolto(R.drawable.ic_search, APAGADO, 22).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or Gravity.START)
+                .apply { marginStart = dp(14) }
+        })
+        root.addView(caixaBusca)
         historicoBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(historicoBox)
 
@@ -498,6 +603,21 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 88 && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }
+                getSharedPreferences("baixar", Context.MODE_PRIVATE).edit()
+                    .putString("pasta_uri", uri.toString()).apply()
+                avisoBreve("Pasta de destino escolhida.")
+            }
+        }
         if (requestCode == 77 && resultCode == RESULT_OK) {
             val falado = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()?.trim().orEmpty()
@@ -511,11 +631,22 @@ class MainActivity : Activity() {
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
-            if (!sharedText.isNullOrEmpty()) {
-                urlInput.setText(MediaSourceRegistry.extractUrl(sharedText) ?: sharedText)
-            }
+        // Compartilhar de outro app cai aqui ja preenchido (um ou varios links).
+        val texto = when {
+            intent?.action == Intent.ACTION_SEND ->
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            intent?.action == Intent.ACTION_SEND_MULTIPLE ->
+                intent.getStringArrayListExtra(Intent.EXTRA_TEXT)
+                    ?.joinToString("\n")?.trim()
+            intent?.action == Intent.ACTION_VIEW -> intent.dataString?.trim()
+            else -> null
+        }
+        if (!texto.isNullOrEmpty()) {
+            val urls = Regex("https?://[^\\s<>\"']+").findAll(texto)
+                .map { it.value.trimEnd('.', ',', ';', ')', ']', '}', '>') }.toList()
+            urlInput.setText(if (urls.isNotEmpty()) urls.joinToString("\n") else texto)
+            alternarOpcoes(true)
+            mostrarEstado("Link recebido. Toque em MP4 ou MP3 para baixar.")
         }
     }
 
@@ -593,20 +724,51 @@ class MainActivity : Activity() {
 
     private fun pedidoYoutube(url: String, audioOnly: Boolean, workDir: File, outroCliente: Boolean) =
         YoutubeDLRequest(url).apply {
-            addOption("--no-playlist")
+            // Playlist inteira so quando ele liga a opcao; senao, um video so.
+            if (baixarPlaylist) addOption("--yes-playlist") else addOption("--no-playlist")
             addOption("--windows-filenames")
-            addOption("-N", "8")
+            // Continuar de onde parou se a internet cair (arquivo .part fica).
+            addOption("--continue")
+            addOption("--part")
+            // Mais fragmentos em paralelo = baixa e prepara mais rapido.
+            addOption("-N", "16")
             addOption("--socket-timeout", "15")
-            addOption("--retries", "3")
-            addOption("--fragment-retries", "3")
+            addOption("--retries", "5")
+            addOption("--fragment-retries", "5")
             if (outroCliente) addOption("--extractor-args", "youtube:player_client=android,ios,web")
-            addOption("-o", "${workDir.absolutePath}/%(title).80B.%(ext)s")
+            val nome = nomePersonalizado.trim()
+            val modelo = when {
+                baixarPlaylist -> "%(playlist_index)02d - %(title).70B.%(ext)s"
+                nome.isNotEmpty() -> nome.replace(Regex("[/\\\\:*?\"<>|]"), "_") + ".%(ext)s"
+                else -> "%(title).80B.%(ext)s"
+            }
+            addOption("-o", "${workDir.absolutePath}/$modelo")
+            if (trechoInicio.isNotEmpty() || trechoFim.isNotEmpty()) {
+                val ini = trechoInicio.ifEmpty { "0" }
+                val fim = trechoFim.ifEmpty { "inf" }
+                addOption("--download-sections", "*$ini-$fim")
+            }
+            if (baixarLegenda) {
+                addOption("--write-subs")
+                addOption("--write-auto-subs")
+                addOption("--sub-langs", "pt.*,en.*")
+                addOption("--convert-subs", "srt")
+            }
+            val alturas = listOf(0, 1080, 720, 480, 360)
+            val altura = alturas[qualidadeIdx]
             if (audioOnly) {
                 addOption("-x")
                 addOption("--audio-format", "mp3")
                 addOption("--audio-quality", "0")
             } else {
-                addOption("-f", "bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b")
+                // Formato direto MP4 (avc1) + M4A: juntar e copia, sem
+                // converter o video de novo (era a demora de processar).
+                val limite = if (altura > 0) "[height<=$altura]" else ""
+                addOption(
+                    "-f",
+                    "bv*[ext=mp4][vcodec^=avc1]$limite+ba[ext=m4a]/" +
+                        "bv*[ext=mp4]$limite+ba[ext=m4a]/b[ext=mp4]$limite/bv*$limite+ba/b"
+                )
                 addOption("--merge-output-format", "mp4")
             }
         }
@@ -625,28 +787,68 @@ class MainActivity : Activity() {
     }
 
     private fun startDownload(audioOnly: Boolean) {
-        val rawUrl = MediaSourceRegistry.extractUrl(urlInput.text.toString())
-            ?: urlInput.text.toString().trim()
-        if (rawUrl.isEmpty()) {
-            statusText.text = "Cole um link primeiro."
+        // Um link ou varios (um por linha): todos entram na fila.
+        val texto = urlInput.text.toString()
+        val urls = Regex("https?://[^\\s<>\"']+").findAll(texto)
+            .map { it.value.trimEnd('.', ',', ';', ')', ']', '}', '>') }
+            .distinct().toList()
+        val lista = urls.ifEmpty {
+            listOf(MediaSourceRegistry.extractUrl(texto) ?: texto.trim())
+                .filter { it.isNotEmpty() }
+        }
+        if (lista.isEmpty()) {
+            mostrarEstado("Cole um link primeiro.")
             return
         }
+        if (!podeBaixarNaRede()) return
+        lista.forEach { filaDownloads.addLast(it to audioOnly) }
+        atualizarRotulosOpcoes()
+        if (lista.size > 1) mostrarEstado(lista.size.toString() + " links na fila.")
+        processarFila()
+    }
 
+    private fun adicionarFila() {
+        val texto = urlInput.text.toString()
+        val urls = Regex("https?://[^\\s<>\"']+").findAll(texto)
+            .map { it.value.trimEnd('.', ',', ';', ')', ']', '}', '>') }
+            .distinct().toList()
+        if (urls.isEmpty()) {
+            mostrarEstado("Cole um link primeiro para pôr na fila.")
+            return
+        }
+        // Na fila entra como video; ao baixar, vale o botao que ele tocar
+        // se a fila estiver parada, ou o tipo do download em andamento.
+        urls.forEach { filaDownloads.addLast(it to (ultimoAudioOnly ?: false)) }
+        urlInput.setText("")
+        atualizarRotulosOpcoes()
+        mostrarEstado("Na fila: " + filaDownloads.size + ". Toque em MP4 ou MP3 para começar.")
+    }
+
+    private fun processarFila() {
+        if (isDownloading) return
+        val proximo = filaDownloads.removeFirstOrNull() ?: return
+        atualizarRotulosOpcoes()
+        baixarUm(proximo.first, proximo.second) { processarFila() }
+    }
+
+    private fun baixarUm(rawUrl: String, audioOnly: Boolean, aoTerminar: () -> Unit) {
         if (!MediaSourceRegistry.isYouTubeUrl(rawUrl)) {
             val directMedia = MediaSourceRegistry.resolveDirectMedia(rawUrl)
             if (directMedia == null) {
-                statusText.text = "Esta fonte ainda não possui um conector compatível. O Baixar aceita links do YouTube e links diretos de arquivos de vídeo/áudio."
+                mostrarEstado("Esta fonte ainda não possui um conector compatível. O Baixar aceita links do YouTube e links diretos de arquivos de vídeo/áudio.")
+                aoTerminar()
                 return
             }
             if ((directMedia.kind == MediaKind.AUDIO) != audioOnly) {
-                statusText.text = if (audioOnly) {
-                    "O link informado é um vídeo. Escolha MP4 para baixá-lo."
-                } else {
-                    "O link informado é um áudio. Escolha MP3 para baixá-lo."
-                }
+                mostrarEstado(
+                    if (audioOnly) "O link informado é um vídeo. Escolha MP4 para baixá-lo."
+                    else "O link informado é um áudio. Escolha MP3 para baixá-lo."
+                )
+                aoTerminar()
                 return
             }
             startDirectDownload(rawUrl, directMedia)
+            aoTerminar()
             return
         }
 
@@ -654,29 +856,33 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 101)
-            statusText.text = "Permita o acesso ao armazenamento e toque no botão novamente."
+            mostrarEstado("Permita o acesso ao armazenamento e toque no botão novamente.")
+            aoTerminar()
             return
         }
 
         isDownloading = true
+        ultimoAudioOnly = audioOnly
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
         progressBar.progress = 0
-        mostrarEstado(if (audioOnly) "Preparando áudio MP3..." else "Preparando vídeo MP4...")
+        mostrarEstado(
+            (if (audioOnly) "Preparando áudio MP3..." else "Preparando vídeo MP4...") +
+                if (filaDownloads.isNotEmpty()) " (" + filaDownloads.size + " na fila)" else ""
+        )
 
         scope.launch {
-            val workDir = File(cacheDir, "dl_${System.currentTimeMillis()}").apply { mkdirs() }
+            // Pasta estavel por link: se cair a internet, o .part fica e
+            // o proximo toque continua de onde parou (--continue).
+            val workDir = File(cacheDir, "dl_" + rawUrl.hashCode().toUInt().toString(16))
+                .apply { mkdirs() }
+            var sucesso = false
             try {
-                // Nao baixa junto da atualizacao automatica (disputava o motor);
-                // ela agora e so 1x/dia, entao esperar e raro.
-                engineUpdateJob?.join()
                 engineInitJob?.join()
-                val savedPath = withContext(Dispatchers.IO) {
+                val salvos = withContext(Dispatchers.IO) {
                     try {
                         executarPedido(pedidoYoutube(rawUrl, audioOnly, workDir, false))
                     } catch (primeiraFalha: Exception) {
-                        // So repete (atualizando o motor) se o YouTube recusou;
-                        // outro erro falha rapido, sem baixar tudo de novo.
                         val msg = primeiraFalha.message.orEmpty()
                         val recusa = msg.contains("Precondition check failed") ||
                             msg.contains("HTTP Error 400") || msg.contains("HTTP Error 403") ||
@@ -685,33 +891,73 @@ class MainActivity : Activity() {
                         runCatching { YoutubeDL.getInstance().updateYoutubeDL(applicationContext) }
                         executarPedido(pedidoYoutube(rawUrl, audioOnly, workDir, true))
                     }
-                    val outputFile = workDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 }
-                        ?: throw IllegalStateException("Nenhum arquivo foi gerado.")
-                    saveToDownloads(outputFile, audioOnly)
+                    val arquivos = workDir.listFiles()
+                        ?.filter { it.isFile && it.length() > 0 && !it.name.endsWith(".part") }
+                        .orEmpty()
+                    val midias = arquivos.filter {
+                        it.extension.lowercase() in listOf("mp4", "mp3", "m4a", "webm", "mkv")
+                    }
+                    if (midias.isEmpty()) throw IllegalStateException("Nenhum arquivo foi gerado.")
+                    val resultado = mutableListOf<Pair<String, String?>>()
+                    midias.sortedBy { it.name }.forEach { arquivo ->
+                        val mime = when (arquivo.extension.lowercase()) {
+                            "mp3" -> "audio/mpeg"
+                            "m4a" -> "audio/mp4"
+                            "webm" -> "video/webm"
+                            "mkv" -> "video/x-matroska"
+                            else -> "video/mp4"
+                        }
+                        resultado.add(saveToDownloads(arquivo, audioOnly, mime) to ultimaUriSalva)
+                    }
+                    // Legendas vao junto, na mesma pasta.
+                    arquivos.filter { it.extension.lowercase() in listOf("srt", "vtt") }
+                        .forEach { legenda ->
+                            runCatching {
+                                saveToDownloads(legenda, false, "application/x-subrip")
+                            }
+                        }
+                    resultado
                 }
 
+                sucesso = true
                 progressBar.progress = 100
-                avisoBreve("Concluído! Salvo em " + savedPath.substringBeforeLast('/'))
-                Historico.adicionar(
-                    this@MainActivity,
-                    ItemHistorico(
-                        link = rawUrl,
-                        nomeArquivo = savedPath.substringAfterLast('/'),
-                        dataMillis = System.currentTimeMillis(),
-                        ondeSalvou = savedPath,
-                        uri = ultimaUriSalva,
-                        mimeType = if (audioOnly) "audio/mpeg" else "video/mp4"
-                    )
+                val primeiro = salvos.first().first
+                avisoBreve(
+                    if (salvos.size > 1) "Concluído! " + salvos.size + " arquivos salvos."
+                    else "Concluído! Salvo em " + primeiro.substringBeforeLast('/')
                 )
+                salvos.forEach { (caminho, uriSalva) ->
+                    val nome = caminho.substringAfterLast('/')
+                    Historico.adicionar(
+                        this@MainActivity,
+                        ItemHistorico(
+                            link = rawUrl,
+                            nomeArquivo = nome,
+                            dataMillis = System.currentTimeMillis(),
+                            ondeSalvou = caminho,
+                            uri = uriSalva,
+                            mimeType = if (nome.endsWith(".mp3", true)) "audio/mpeg"
+                                else if (nome.endsWith(".m4a", true)) "audio/mp4"
+                                else "video/mp4"
+                        )
+                    )
+                }
+                notificarConcluido(primeiro.substringAfterLast('/'))
+                nomePersonalizado = ""
+                atualizarRotulosOpcoes()
                 mostrarHistorico()
             } catch (e: Exception) {
-                mostrarEstado(mensagemErroCurta(e))
+                mostrarEstado(mensagemErroCurta(e) + " O que já baixou fica guardado para continuar.")
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = View.VISIBLE
+                // Volta pra frente da fila: Tentar de novo continua do .part.
+                filaDownloads.addFirst(rawUrl to audioOnly)
+                atualizarRotulosOpcoes()
             } finally {
-                workDir.deleteRecursively()
+                if (sucesso) workDir.deleteRecursively()
                 isDownloading = false
                 setControlsEnabled(true)
+                if (sucesso) aoTerminar()
             }
         }
     }
@@ -770,9 +1016,30 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun saveToDownloads(sourceFile: File, audioOnly: Boolean): String {
-        val mimeType = if (audioOnly) "audio/mpeg" else "video/mp4"
+    private fun saveToDownloads(
+        sourceFile: File,
+        audioOnly: Boolean,
+        mimeInformado: String? = null
+    ): String {
+        val mimeType = mimeInformado ?: if (audioOnly) "audio/mpeg" else "video/mp4"
         val fileName = sourceFile.name
+
+        // Pasta escolhida por ele nas configuracoes, se tiver.
+        val pastaUri = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+            .getString("pasta_uri", null)
+        if (pastaUri != null) {
+            val arvore = Uri.parse(pastaUri)
+            val docId = DocumentsContract.getTreeDocumentId(arvore)
+            val pai = DocumentsContract.buildDocumentUriUsingTree(arvore, docId)
+            val novo = DocumentsContract.createDocument(
+                contentResolver, pai, mimeType, fileName
+            ) ?: throw IllegalStateException("Falha ao criar arquivo na pasta escolhida.")
+            contentResolver.openOutputStream(novo)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            } ?: throw IllegalStateException("Falha ao gravar arquivo.")
+            ultimaUriSalva = novo.toString()
+            return "Pasta escolhida/$fileName"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -832,12 +1099,14 @@ class MainActivity : Activity() {
         if (!::historicoBox.isInitialized) return
         pararPlayers()
         historicoBox.removeAllViews()
-        val itens = Historico.listar(this)
+        val todos = Historico.listar(this)
+        val itens = if (buscaHistorico.isEmpty()) todos
+            else todos.filter { it.nomeArquivo.contains(buscaHistorico, ignoreCase = true) }
         btnVerTudo.visibility = if (itens.isNotEmpty()) View.VISIBLE else View.GONE
-        btnVerTudo.text = if (historicoExpandido) "Ver menos" else "Ver tudo (" + itens.size + ")"
+        btnVerTudo.text = if (historicoExpandido) "Ver menos" else "Ver tudo (" + todos.size + ")"
         if (itens.isEmpty()) {
             historicoBox.addView(TextView(this).apply {
-                text = "Nada baixado ainda. Cole um link acima e toque em Baixar; o que baixar aparece aqui, com a tela do vídeo ou da música."
+                text = if (buscaHistorico.isEmpty()) "Nada baixado ainda. Cole um link acima e toque em Baixar; o que baixar aparece aqui, com a tela do vídeo ou da música." else "Nada no histórico com esse nome."
                 textSize = 14f
                 setTextColor(APAGADO)
                 background = arredondado(CARTAO, 16, BORDA)
@@ -874,10 +1143,48 @@ class MainActivity : Activity() {
     }
 
     private fun abrirConfiguracoes() {
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        val soWifi = prefs.getBoolean("so_wifi", false)
+        val temPasta = prefs.getString("pasta_uri", null) != null
+        val livreGb = espacoLivreGb()
+        val itens = arrayOf(
+            "Atualizar motor (yt-dlp)",
+            "Baixar só no Wi-Fi: " + if (soWifi) "Ligado" else "Desligado",
+            "Pasta de destino: " + if (temPasta) "escolhida por você" else "Downloads/Baixar",
+            if (temPasta) "Voltar para Downloads/Baixar" else "Escolher pasta de destino",
+            "Espaço livre no celular: " + String.format(Locale.US, "%.1f GB", livreGb),
+            "Versão 1.6"
+        )
         AlertDialog.Builder(this)
             .setTitle("Configurações")
-            .setItems(arrayOf("Atualizar motor (yt-dlp)", "Versão 1.5")) { _, qual ->
-                if (qual == 0) updateEngine()
+            .setItems(itens) { _, qual ->
+                when (qual) {
+                    0 -> updateEngine()
+                    1 -> {
+                        prefs.edit().putBoolean("so_wifi", !soWifi).apply()
+                        abrirConfiguracoes()
+                    }
+                    2, 3 -> {
+                        if (temPasta && qual == 3) {
+                            prefs.edit().remove("pasta_uri").apply()
+                            avisoBreve("Destino voltou para Downloads/Baixar.")
+                        } else {
+                            runCatching {
+                                startActivityForResult(
+                                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                                        addFlags(
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                                        )
+                                    }, 88
+                                )
+                            }.onFailure {
+                                mostrarEstado("Não foi possível abrir o seletor de pasta.")
+                            }
+                        }
+                    }
+                }
             }
             .show()
     }
@@ -997,37 +1304,52 @@ class MainActivity : Activity() {
         cartao.addView(linhaMeta)
         carregarMiniatura(item, capa, simbolo, duracao, tamanho)
 
-        // Abrir / Compartilhar / Apagar: mesma altura, alinhados.
+        // Abrir / Compartilhar / Converter / Apagar: so icones, sem texto.
         val linha = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun botaoItem(rotulo: String, fundo: GradientDrawable, corTexto: Int, acao: () -> Unit) =
-            botao(rotulo, fundo, 46, 12f).apply {
-                setSingleLine(true)
-                setTextColor(corTexto)
-                setPadding(dp(2), 0, dp(2), 0)
-                layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
-                setOnClickListener { acao() }
-            }
-        val abrir = botaoItem("ABRIR", arredondado(CAMPO, 10, BORDA), TEXTO) { abrirItem(item) }
-            .apply { iconeNoBotao(this, R.drawable.ic_play, TEXTO, 16) }
-        val compartilhar = botaoItem("COMPARTILHAR", arredondado(CAMPO, 10, BORDA), TEXTO) {
-            compartilharItem(item)
-        }.apply {
-            iconeNoBotao(this, R.drawable.ic_share, TEXTO, 16)
-            textSize = 11f
+        fun botaoIconeItem(
+            recurso: Int,
+            descricao: String,
+            fundo: GradientDrawable,
+            cor: Int,
+            acao: () -> Unit
+        ) = ImageView(this).apply {
+            setImageResource(recurso)
+            setColorFilter(cor)
+            contentDescription = descricao
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+            background = fundo
+            elevation = dp(2).toFloat()
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+            setOnClickListener { acao() }
+        }
+        val abrir = botaoIconeItem(
+            R.drawable.ic_open, "Abrir", arredondado(CAMPO, 10, BORDA), TEXTO
+        ) { abrirItem(item) }
+        val compartilhar = botaoIconeItem(
+            R.drawable.ic_share, "Compartilhar", arredondado(CAMPO, 10, BORDA), TEXTO
+        ) { compartilharItem(item) }.apply {
             (layoutParams as LinearLayout.LayoutParams).apply {
                 marginStart = dp(8); marginEnd = dp(8)
             }
         }
-        val apagar = botaoItem(
-            "APAGAR",
+        val converter = botaoIconeItem(
+            R.drawable.ic_convert, "Converter formato", arredondado(CAMPO, 10, BORDA),
+            Color.parseColor("#A9D1F5")
+        ) { dialogoConverter(item) }.apply {
+            (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = dp(8) }
+        }
+        val apagar = botaoIconeItem(
+            R.drawable.ic_trash, "Apagar",
             arredondado(Color.parseColor("#2A1518"), 10, Color.parseColor("#5A2730")),
-            Color.parseColor("#F0939B")
+            Color.parseColor("#F27D8A")
         ) {
             Historico.remover(this, item)
             mostrarHistorico()
-        }.apply { iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 16) }
+        }
         linha.addView(abrir)
         linha.addView(compartilhar)
+        linha.addView(converter)
         linha.addView(apagar)
         cartao.addView(linha)
         return cartao
@@ -1421,6 +1743,236 @@ class MainActivity : Activity() {
             }, "Compartilhar " + item.nomeArquivo))
         } catch (e: Exception) {
             statusText.text = "Não foi possível compartilhar: " + e.message
+        }
+    }
+
+    // ---------- Opcoes da 1.6 ----------
+
+    private fun atualizarRotulosOpcoes() {
+        if (!::btnQualidade.isInitialized) return
+        val qualidades = listOf("Auto", "1080p", "720p", "480p", "360p")
+        btnQualidade.text = "Qualidade: " + qualidades[qualidadeIdx]
+        btnLegenda.text = "Legenda: " + if (baixarLegenda) "Sim" else "Não"
+        btnPlaylist.text = "Playlist: " + if (baixarPlaylist) "Sim" else "Não"
+        btnTrecho.text = if (trechoInicio.isEmpty() && trechoFim.isEmpty()) "Trecho"
+            else "Trecho " + trechoInicio.ifEmpty { "0" } + "-" + trechoFim.ifEmpty { "fim" }
+        btnNome.text = if (nomePersonalizado.isEmpty()) "Renomear" else "Nome definido"
+        btnFila.text = "Fila (" + filaDownloads.size + ")"
+    }
+
+    private fun dialogoTrecho() {
+        val caixa = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val campoInicio = EditText(this).apply {
+            hint = "Início (ex.: 0:30)"
+            setText(trechoInicio)
+            setSingleLine(true)
+        }
+        val campoFim = EditText(this).apply {
+            hint = "Fim (ex.: 1:45)"
+            setText(trechoFim)
+            setSingleLine(true)
+        }
+        caixa.addView(campoInicio)
+        caixa.addView(campoFim)
+        AlertDialog.Builder(this)
+            .setTitle("Cortar só um trecho")
+            .setView(caixa)
+            .setPositiveButton("Usar trecho") { _, _ ->
+                trechoInicio = campoInicio.text.toString().trim()
+                trechoFim = campoFim.text.toString().trim()
+                atualizarRotulosOpcoes()
+            }
+            .setNeutralButton("Vídeo inteiro") { _, _ ->
+                trechoInicio = ""
+                trechoFim = ""
+                atualizarRotulosOpcoes()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun dialogoNome() {
+        val campo = EditText(this).apply {
+            hint = "Nome do arquivo (sem extensão)"
+            setText(nomePersonalizado)
+            setSingleLine(true)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renomear antes de baixar")
+            .setView(campo)
+            .setPositiveButton("Usar nome") { _, _ ->
+                nomePersonalizado = campo.text.toString().trim()
+                atualizarRotulosOpcoes()
+            }
+            .setNeutralButton("Nome original") { _, _ ->
+                nomePersonalizado = ""
+                atualizarRotulosOpcoes()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun podeBaixarNaRede(): Boolean {
+        val soWifi = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+            .getBoolean("so_wifi", false)
+        if (!soWifi) return true
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val rede = cm.activeNetwork
+        val caps = rede?.let { cm.getNetworkCapabilities(it) }
+        val noWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        if (!noWifi) {
+            mostrarEstado("Baixar só no Wi-Fi está ligado e você não está no Wi-Fi. Conecte ou desligue nas configurações (engrenagem).")
+        }
+        return noWifi
+    }
+
+    private fun espacoLivreGb(): Double {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        return stat.availableBytes / 1_000_000_000.0
+    }
+
+    private fun pedirPermissaoNotificacao() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 102)
+        }
+    }
+
+    private fun notificarConcluido(nomeArquivo: String) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        "baixar_concluido", "Download concluído",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val abrirApp = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notificacao = android.app.Notification.Builder(this, "baixar_concluido")
+                .setSmallIcon(R.drawable.ic_download)
+                .setContentTitle("Download concluído")
+                .setContentText(nomeArquivo)
+                .setContentIntent(abrirApp)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() % 100000).toInt(), notificacao)
+        }
+    }
+
+    private fun dialogoConverter(item: ItemHistorico) {
+        val ehVideo = item.mimeType.startsWith("video")
+        val formatos = if (ehVideo) arrayOf("MP3 (só o áudio)", "M4A (só o áudio)", "MP4")
+            else arrayOf("MP3", "M4A", "WAV")
+        AlertDialog.Builder(this)
+            .setTitle("Converter para")
+            .setItems(formatos) { _, qual ->
+                val destino = when {
+                    ehVideo && qual == 2 -> "mp4"
+                    qual == 0 -> "mp3"
+                    qual == 1 -> "m4a"
+                    else -> "wav"
+                }
+                converterItem(item, destino)
+            }
+            .show()
+    }
+
+    private fun arquivoFfmpeg(): File? {
+        val candidatos = mutableListOf<File>()
+        candidatos.add(File(applicationInfo.nativeLibraryDir, "libffmpeg.so"))
+        File(filesDir, "youtubedl-android/packages").walkTopDown().maxDepth(6)
+            .filter { it.isFile && (it.name == "ffmpeg" || it.name == "libffmpeg.so") }
+            .forEach { candidatos.add(it) }
+        return candidatos.firstOrNull { it.exists() && it.length() > 0 }
+    }
+
+    private fun converterItem(item: ItemHistorico, formato: String) {
+        val uri = uriDoItem(item)
+        if (uri == null) {
+            mostrarEstado("Arquivo ainda não achado em Downloads.")
+            return
+        }
+        mostrarEstado("Convertendo para " + formato.uppercase() + "...")
+        scope.launch {
+            try {
+                val caminho = withContext(Dispatchers.IO) {
+                    engineInitJob?.join()
+                    val ffmpeg = arquivoFfmpeg()
+                        ?: throw IllegalStateException("Motor de conversão não achado.")
+                    val dir = File(cacheDir, "conv_" + System.currentTimeMillis())
+                        .apply { mkdirs() }
+                    try {
+                        val entrada = File(dir, item.nomeArquivo)
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            entrada.outputStream().use { input.copyTo(it) }
+                        } ?: throw IllegalStateException("Não foi possível ler o arquivo.")
+                        val base = item.nomeArquivo.substringBeforeLast('.')
+                        val saida = File(dir, base + "." + formato)
+                        val args = mutableListOf(ffmpeg.absolutePath, "-y", "-i", entrada.absolutePath)
+                        when (formato) {
+                            "mp3" -> args.addAll(
+                                listOf("-vn", "-codec:a", "libmp3lame", "-q:a", "2")
+                            )
+                            "m4a" -> args.addAll(
+                                listOf("-vn", "-codec:a", "aac", "-b:a", "192k")
+                            )
+                            "wav" -> args.addAll(listOf("-vn", "-codec:a", "pcm_s16le"))
+                            else -> args.addAll(listOf("-codec", "copy"))
+                        }
+                        args.add(saida.absolutePath)
+                        val processo = ProcessBuilder(args)
+                            .redirectErrorStream(true).start()
+                        processo.inputStream.bufferedReader().readText()
+                        val codigo = processo.waitFor()
+                        if (codigo != 0 || !saida.exists() || saida.length() == 0L) {
+                            throw IllegalStateException("A conversão falhou (código " + codigo + ").")
+                        }
+                        val mime = when (formato) {
+                            "mp3" -> "audio/mpeg"
+                            "m4a" -> "audio/mp4"
+                            "wav" -> "audio/wav"
+                            else -> "video/mp4"
+                        }
+                        saveToDownloads(saida, formato != "mp4", mime)
+                    } finally {
+                        dir.deleteRecursively()
+                    }
+                }
+                val nome = caminho.substringAfterLast('/')
+                Historico.adicionar(
+                    this@MainActivity,
+                    ItemHistorico(
+                        link = item.link,
+                        nomeArquivo = nome,
+                        dataMillis = System.currentTimeMillis(),
+                        ondeSalvou = caminho,
+                        uri = ultimaUriSalva,
+                        mimeType = when (formato) {
+                            "mp3" -> "audio/mpeg"
+                            "m4a" -> "audio/mp4"
+                            "wav" -> "audio/wav"
+                            else -> "video/mp4"
+                        }
+                    )
+                )
+                avisoBreve("Convertido! Salvo em " + caminho.substringBeforeLast('/'))
+                notificarConcluido(nome)
+                mostrarHistorico()
+            } catch (e: Exception) {
+                mostrarEstado("Não foi possível converter: " + (e.message ?: "erro"))
+            }
         }
     }
 }
