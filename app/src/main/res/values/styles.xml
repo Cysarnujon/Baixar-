@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Baixar" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="colorPrimary">#222222</item>
-        <item name="colorPrimaryDark">#111111</item>
-        <item name="colorAccent">#333333</item>
+    <style name="Theme.Baixar" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#2F7CF6</item>
+        <item name="colorPrimaryDark">#0D1521</item>
+        <item name="colorAccent">#7C4DFF</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F5F5F5</item>
-        <item name="android:navigationBarColor">#F5F5F5</item>
+        <item name="android:windowBackground">#0D1521</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#0D1521</item>
+        <item name="android:navigationBarColor">#0D1521</item>
     </style>
 </resources>
