@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -70,7 +72,7 @@ android {
         "8B7myf62/+cmszvd1CC0l3zf5/1zWw3idWRRiJju0RN8M94eUMJ03LtXjV0duQas+v/rTSvZSW98bbCBQxWL/MQ99eHn8ZpgAf2e" +
         "cdFrmYo8DIn0D7k+xfxe9dxCp23q3xoSl/oyzhaHkKwbRrIwTTAxMA0GCWCGSAFlAwQCAQUABCDJywn0XQ2zN2gT32SFMwpqxVS0" +
         "Jkv8SzCCDj9b6KmURgQUhrI/Rro7uNF00xL+NR4OXdq39TgCAicQ"
-                arquivoChave.writeBytes(java.util.Base64.getDecoder().decode(base64))
+                arquivoChave.writeBytes(Base64.getDecoder().decode(base64))
             }
             storeFile = arquivoChave
             storePassword = "baixarpro"
