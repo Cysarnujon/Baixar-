@@ -41,10 +41,6 @@ android {
         }
     }
 
-    androidResources {
-        localeFilters.addAll(listOf("pt", "en"))
-    }
-
     packaging {
         jniLibs {
             keepDebugSymbols.clear()
