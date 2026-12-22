@@ -22,6 +22,10 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.net.Uri
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -48,10 +52,15 @@ class MainActivity : Activity() {
     private lateinit var btnUpdate: Button
     private lateinit var progressBar: ProgressBar
     private lateinit var statusText: TextView
+    private lateinit var btnRetry: Button
+    private lateinit var historicoBox: LinearLayout
+    private var ultimoAudioOnly: Boolean? = null
+    private var ultimaUriSalva: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+        mostrarHistorico()
         handleShareIntent(intent)
         initEngine()
     }
@@ -191,6 +200,29 @@ class MainActivity : Activity() {
             setOnClickListener { updateEngine() }
         }
 
+        btnRetry = Button(this).apply {
+            text = "Tentar de novo"
+            visibility = android.view.View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                visibility = android.view.View.GONE
+                ultimoAudioOnly?.let { startDownload(it) }
+            }
+        }
+
+        val historicoTitulo = TextView(this).apply {
+            text = "Histórico"
+            textSize = 20f
+            setPadding(0, dp(24), 0, dp(8))
+        }
+
+        historicoBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
         root.addView(title)
         root.addView(subtitle)
         root.addView(urlInput)
@@ -201,6 +233,9 @@ class MainActivity : Activity() {
         root.addView(progressBar)
         root.addView(statusText)
         root.addView(btnUpdate)
+        root.addView(btnRetry)
+        root.addView(historicoTitulo)
+        root.addView(historicoBox)
 
         scroll.addView(root)
         setContentView(scroll)
@@ -362,8 +397,22 @@ class MainActivity : Activity() {
 
                 progressBar.progress = 100
                 statusText.text = "Concluído! Salvo em:\n$savedPath"
+                Historico.adicionar(
+                    this@MainActivity,
+                    ItemHistorico(
+                        link = rawUrl,
+                        nomeArquivo = savedPath.substringAfterLast('/'),
+                        dataMillis = System.currentTimeMillis(),
+                        ondeSalvou = savedPath,
+                        uri = ultimaUriSalva,
+                        mimeType = if (audioOnly) "audio/mpeg" else "video/mp4"
+                    )
+                )
+                mostrarHistorico()
             } catch (e: Exception) {
                 statusText.text = "Erro no download: ${e.message}"
+                ultimoAudioOnly = audioOnly
+                btnRetry.visibility = android.view.View.VISIBLE
             } finally {
                 workDir.deleteRecursively()
                 isDownloading = false
@@ -384,6 +433,7 @@ class MainActivity : Activity() {
         if (Aria2DownloadService.isSupported(this)) {
             try {
                 Aria2DownloadService.start(this, rawUrl, media)
+                registrarDireto(rawUrl, media)
                 statusText.text = "Download enviado ao aria2c. Ele continuará em segundo plano e mostrará o progresso nas notificações."
                 progressBar.progress = 0
                 return
@@ -404,6 +454,7 @@ class MainActivity : Activity() {
             }
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
+            registrarDireto(rawUrl, media)
             progressBar.progress = 0
             statusText.text = "Download adicionado à fila do Android. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + media.fileName + "\nID: " + downloadId
         } catch (e: Exception) {
@@ -440,6 +491,7 @@ class MainActivity : Activity() {
                 throw e
             }
 
+            ultimaUriSalva = uri.toString()
             return "Downloads/Baixar/$fileName"
         } else {
             @Suppress("DEPRECATION")
@@ -451,7 +503,116 @@ class MainActivity : Activity() {
             val destFile = File(downloadsDir, fileName)
             sourceFile.copyTo(destFile, overwrite = true)
             MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), arrayOf(mimeType), null)
+            ultimaUriSalva = Uri.fromFile(destFile).toString()
             return destFile.absolutePath
+        }
+    }
+
+    private fun registrarDireto(rawUrl: String, media: DirectMediaDescriptor) {
+        Historico.adicionar(
+            this,
+            ItemHistorico(
+                link = rawUrl,
+                nomeArquivo = media.fileName,
+                dataMillis = System.currentTimeMillis(),
+                ondeSalvou = "Downloads/Baixar/" + media.fileName,
+                uri = null,
+                mimeType = media.mimeType
+            )
+        )
+        mostrarHistorico()
+    }
+
+    private fun mostrarHistorico() {
+        if (!::historicoBox.isInitialized) return
+        historicoBox.removeAllViews()
+        val itens = Historico.listar(this)
+        if (itens.isEmpty()) {
+            historicoBox.addView(TextView(this).apply {
+                text = "Nada baixado ainda. Cole um link acima e toque em baixar; o que baixar aparece aqui."
+                textSize = 14f
+                setPadding(0, dp(4), 0, dp(12))
+            })
+            return
+        }
+        val formato = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+        itens.forEach { item ->
+            historicoBox.addView(TextView(this).apply {
+                text = item.nomeArquivo
+                textSize = 16f
+                setPadding(0, dp(10), 0, dp(2))
+            })
+            historicoBox.addView(TextView(this).apply {
+                text = formato.format(Date(item.dataMillis)) + " - " + item.ondeSalvou
+                textSize = 12f
+                setPadding(0, 0, 0, dp(6))
+            })
+            val linha = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun botao(rotulo: String, acao: () -> Unit) = Button(this).apply {
+                text = rotulo
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { acao() }
+            }
+            linha.addView(botao("Abrir") { abrirItem(item) })
+            linha.addView(botao("Compartilhar") { compartilharItem(item) })
+            linha.addView(botao("Apagar") {
+                Historico.remover(this, item)
+                mostrarHistorico()
+            })
+            historicoBox.addView(linha)
+        }
+    }
+
+    private fun uriDoItem(item: ItemHistorico): Uri? {
+        item.uri?.let { return Uri.parse(it) }
+        // Download direto: achar o arquivo em Downloads pelo nome.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projecao = arrayOf(MediaStore.MediaColumns._ID)
+            val selecao = MediaStore.MediaColumns.DISPLAY_NAME + " = ?"
+            contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, projecao, selecao,
+                arrayOf(item.nomeArquivo), null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    return android.content.ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0)
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    private fun abrirItem(item: ItemHistorico) {
+        val uri = uriDoItem(item)
+        if (uri == null) {
+            statusText.text = "Arquivo ainda não achado em Downloads. Se o download acabou de começar, espere terminar."
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, item.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (e: Exception) {
+            statusText.text = "Não foi possível abrir: " + e.message
+        }
+    }
+
+    private fun compartilharItem(item: ItemHistorico) {
+        val uri = uriDoItem(item)
+        if (uri == null) {
+            statusText.text = "Arquivo ainda não achado em Downloads. Se o download acabou de começar, espere terminar."
+            return
+        }
+        try {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = item.mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, "Compartilhar " + item.nomeArquivo))
+        } catch (e: Exception) {
+            statusText.text = "Não foi possível compartilhar: " + e.message
         }
     }
 }
