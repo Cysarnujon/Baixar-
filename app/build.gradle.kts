@@ -11,8 +11,8 @@ android {
         applicationId = "com.cysarnujon.baixar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         ndk {
             // Celulares do Fernando sao arm64. Sem armeabi-v7a, o APK nao

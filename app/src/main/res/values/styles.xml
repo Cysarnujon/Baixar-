@@ -2,12 +2,12 @@
 <resources>
     <style name="Theme.Baixar" parent="Theme.AppCompat.NoActionBar">
         <item name="colorPrimary">#2F7CF6</item>
-        <item name="colorPrimaryDark">#0D1521</item>
+        <item name="colorPrimaryDark">#000000</item>
         <item name="colorAccent">#7C4DFF</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#0D1521</item>
+        <item name="android:windowBackground">#000000</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#0D1521</item>
-        <item name="android:navigationBarColor">#0D1521</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
     </style>
 </resources>
