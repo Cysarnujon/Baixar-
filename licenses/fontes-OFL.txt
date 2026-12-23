@@ -1,0 +1,15 @@
+Fontes embutidas no APK, todas livres sob a SIL Open Font License 1.1
+(https://openfontlicense.org), baixadas dos arquivos oficiais do Google
+Fonts no momento do build (ver app/build.gradle.kts):
+
+- Manrope
+- Space Grotesk
+- Sora
+- Bricolage Grotesque
+- Playfair Display
+- JetBrains Mono
+- Baloo 2
+- Bebas Neue
+
+Texto completo da licenca: ver manrope-OFL.txt nesta pasta (a mesma
+licenca vale para todas).

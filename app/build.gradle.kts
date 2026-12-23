@@ -15,8 +15,8 @@ android {
         applicationId = "com.cysarnujon.baixar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
 
         ndk {
             // Celulares do Fernando sao arm64. Sem armeabi-v7a, o APK nao
@@ -137,24 +137,56 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
 
-// Fonte Manrope embutida no APK: os arquivos .ttf sao binarios e nao sobem
-// pelo conector do GitHub (so texto), entao o build baixa os pesos oficiais
-// do Google Fonts para res/font antes de compilar os recursos. No aparelho
-// a fonte vai dentro do APK e funciona sem internet.
-val baixarFontesManrope = tasks.register("baixarFontesManrope") {
+// Fontes embutidas no APK (8 familias livres, OFL, para escolher nas
+// configuracoes): os arquivos .ttf sao binarios e nao sobem pelo conector
+// do GitHub (so texto), entao o build baixa os pesos oficiais do Google
+// Fonts para res/font antes de compilar os recursos. No aparelho as fontes
+// vao dentro do APK e funcionam sem internet. Bebas Neue so tem um peso;
+// Space Grotesk vai ate 700.
+val baixarFontes = tasks.register("baixarFontes") {
     val fontes = mapOf(
         "manrope_400.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk79FO_F.ttf",
         "manrope_500.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk7PFO_F.ttf",
         "manrope_600.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4jE-_F.ttf",
         "manrope_700.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4aE-_F.ttf",
-        "manrope_800.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E-_F.ttf"
+        "manrope_800.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E-_F.ttf",
+        "spacegrotesk_400.ttf" to "https://fonts.gstatic.com/s/spacegrotesk/v22/V8mQoQDjQSkFtoMM3T6r8E7mF71Q-gOoraIAEj7oUUsj.ttf",
+        "spacegrotesk_500.ttf" to "https://fonts.gstatic.com/s/spacegrotesk/v22/V8mQoQDjQSkFtoMM3T6r8E7mF71Q-gOoraIAEj7aUUsj.ttf",
+        "spacegrotesk_600.ttf" to "https://fonts.gstatic.com/s/spacegrotesk/v22/V8mQoQDjQSkFtoMM3T6r8E7mF71Q-gOoraIAEj42Vksj.ttf",
+        "spacegrotesk_700.ttf" to "https://fonts.gstatic.com/s/spacegrotesk/v22/V8mQoQDjQSkFtoMM3T6r8E7mF71Q-gOoraIAEj4PVksj.ttf",
+        "sora_400.ttf" to "https://fonts.gstatic.com/s/sora/v17/xMQOuFFYT72X5wkB_18qmnndmSdSnn-K.ttf",
+        "sora_500.ttf" to "https://fonts.gstatic.com/s/sora/v17/xMQOuFFYT72X5wkB_18qmnndmSdgnn-K.ttf",
+        "sora_600.ttf" to "https://fonts.gstatic.com/s/sora/v17/xMQOuFFYT72X5wkB_18qmnndmSeMmX-K.ttf",
+        "sora_700.ttf" to "https://fonts.gstatic.com/s/sora/v17/xMQOuFFYT72X5wkB_18qmnndmSe1mX-K.ttf",
+        "sora_800.ttf" to "https://fonts.gstatic.com/s/sora/v17/xMQOuFFYT72X5wkB_18qmnndmSfSmX-K.ttf",
+        "bricolage_400.ttf" to "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvRviyM0.ttf",
+        "bricolage_500.ttf" to "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvSniyM0.ttf",
+        "bricolage_600.ttf" to "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvcXlyM0.ttf",
+        "bricolage_700.ttf" to "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvfzlyM0.ttf",
+        "bricolage_800.ttf" to "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpbpMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvZvlyM0.ttf",
+        "playfair_400.ttf" to "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKdFvUDQ.ttf",
+        "playfair_500.ttf" to "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKd3vUDQ.ttf",
+        "playfair_600.ttf" to "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKebukDQ.ttf",
+        "playfair_700.ttf" to "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKeiukDQ.ttf",
+        "playfair_800.ttf" to "https://fonts.gstatic.com/s/playfairdisplay/v40/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKfFukDQ.ttf",
+        "jetbrainsmono_400.ttf" to "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKxjPQ.ttf",
+        "jetbrainsmono_500.ttf" to "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8-qxjPQ.ttf",
+        "jetbrainsmono_600.ttf" to "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8FqtjPQ.ttf",
+        "jetbrainsmono_700.ttf" to "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8L6tjPQ.ttf",
+        "jetbrainsmono_800.ttf" to "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbY2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8SKtjPQ.ttf",
+        "baloo2_400.ttf" to "https://fonts.gstatic.com/s/baloo2/v23/wXK0E3kTposypRydzVT08TS3JnAmtdgazapv.ttf",
+        "baloo2_500.ttf" to "https://fonts.gstatic.com/s/baloo2/v23/wXK0E3kTposypRydzVT08TS3JnAmtdgozapv.ttf",
+        "baloo2_600.ttf" to "https://fonts.gstatic.com/s/baloo2/v23/wXK0E3kTposypRydzVT08TS3JnAmtdjEyqpv.ttf",
+        "baloo2_700.ttf" to "https://fonts.gstatic.com/s/baloo2/v23/wXK0E3kTposypRydzVT08TS3JnAmtdj9yqpv.ttf",
+        "baloo2_800.ttf" to "https://fonts.gstatic.com/s/baloo2/v23/wXK0E3kTposypRydzVT08TS3JnAmtdiayqpv.ttf",
+        "bebasneue_400.ttf" to "https://fonts.gstatic.com/s/bebasneue/v16/JTUSjIg69CK48gW7PXooxW4.ttf"
     )
     doLast {
         val pasta = layout.projectDirectory.dir("src/main/res/font").asFile
         pasta.mkdirs()
         fontes.forEach { (nome, url) ->
             val destino = File(pasta, nome)
-            if (!destino.exists() || destino.length() < 50_000) {
+            if (!destino.exists() || destino.length() < 20_000) {
                 URI(url).toURL().openStream().use { entrada ->
                     destino.outputStream().use { saida -> entrada.copyTo(saida) }
                 }
@@ -162,4 +194,4 @@ val baixarFontesManrope = tasks.register("baixarFontesManrope") {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(baixarFontesManrope) }
+tasks.named("preBuild") { dependsOn(baixarFontes) }

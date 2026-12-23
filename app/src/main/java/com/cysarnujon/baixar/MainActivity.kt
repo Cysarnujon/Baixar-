@@ -88,6 +88,9 @@ class MainActivity : Activity() {
     private lateinit var btnPaste: Button
     private lateinit var btnClear: Button
     private lateinit var btnBaixar: Button
+    private lateinit var btnOpcoes: Button
+    private lateinit var palco: FrameLayout
+    private var folhaOpcoes: FrameLayout? = null
     private lateinit var opcoesBox: LinearLayout
     private lateinit var btnMp4: Button
     private lateinit var btnMp3: Button
@@ -148,29 +151,165 @@ class MainActivity : Activity() {
     }
     private val miniaturas = mutableMapOf<String, Bitmap>()
 
-    // Sistema de design 1.7 (nivel Play Store): tokens unicos de cor,
-    // espacamento em grade de 4/8dp, raios e elevacoes consistentes e
-    // uma so familia tipografica (sans-serif / Roboto) em pesos por nivel.
-    companion object {
-        private val FUNDO = Color.parseColor("#05080F")
-        private val FUNDO_TOPO = Color.parseColor("#0C1526")
-        private val CARTAO = Color.parseColor("#111A2B")
-        private val CARTAO_ALTO = Color.parseColor("#18243A")
-        private val CAMPO = Color.parseColor("#0B1220")
-        private val BORDA = Color.parseColor("#263650")
-        private val BORDA_SUAVE = Color.parseColor("#1C2A42")
-        private val TEXTO = Color.parseColor("#F8FAFC")
-        private val SUAVE = Color.parseColor("#CBD5E1")
-        private val APAGADO = Color.parseColor("#8FA1B8")
-        private val AZUL = Color.parseColor("#3B82F6")
-        private val AZUL_CLARO = Color.parseColor("#60A5FA")
-        private val VERDE = Color.parseColor("#10B981")
-        private val ROXO = Color.parseColor("#8B5CF6")
-        private val VERMELHO = Color.parseColor("#FB7185")
+    // Sistema de design: tokens unicos de cor vindos da paleta do tema
+    // escolhido nas configuracoes (1.9), espacamento em grade de 4/8dp,
+    // raios e elevacoes consistentes e uma so familia tipografica por vez
+    // (a que o Fernando escolher), em pesos por nivel.
+    private data class Paleta(
+        val fundo: Int, val fundoTopo: Int, val cartao: Int, val cartaoAlto: Int,
+        val campo: Int, val borda: Int, val bordaSuave: Int, val texto: Int,
+        val suave: Int, val apagado: Int, val acento: Int, val acentoClaro: Int,
+        val acentoFundo: Int, val claro: Boolean = false
+    )
+
+    private fun paletaDoTema(tema: String): Paleta = when (tema) {
+        "preto" -> Paleta(
+            Color.parseColor("#000000"), Color.parseColor("#0A0A0A"),
+            Color.parseColor("#121212"), Color.parseColor("#1C1C1E"),
+            Color.parseColor("#0D0D0D"), Color.parseColor("#2C2C2E"),
+            Color.parseColor("#232325"), Color.parseColor("#F5F5F7"),
+            Color.parseColor("#D1D1D6"), Color.parseColor("#98989F"),
+            Color.parseColor("#0A84FF"), Color.parseColor("#5AC8FA"),
+            Color.parseColor("#1C2B3A")
+        )
+        "branco" -> Paleta(
+            Color.parseColor("#F2F4F8"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#FFFFFF"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#EEF1F6"), Color.parseColor("#D7DEE8"),
+            Color.parseColor("#E3E9F2"), Color.parseColor("#0F172A"),
+            Color.parseColor("#334155"), Color.parseColor("#64748B"),
+            Color.parseColor("#2563EB"), Color.parseColor("#2563EB"),
+            Color.parseColor("#E3ECFD"), claro = true
+        )
+        "roxo" -> Paleta(
+            Color.parseColor("#0D0716"), Color.parseColor("#1B0F33"),
+            Color.parseColor("#1A1230"), Color.parseColor("#251A42"),
+            Color.parseColor("#130B24"), Color.parseColor("#3B2A63"),
+            Color.parseColor("#2C1F4D"), Color.parseColor("#F5F0FF"),
+            Color.parseColor("#DDD6FE"), Color.parseColor("#A78BCA"),
+            Color.parseColor("#8B5CF6"), Color.parseColor("#C4B5FD"),
+            Color.parseColor("#2A1B4D")
+        )
+        "verde" -> Paleta(
+            Color.parseColor("#04120C"), Color.parseColor("#0A2418"),
+            Color.parseColor("#0C2118"), Color.parseColor("#123324"),
+            Color.parseColor("#081A12"), Color.parseColor("#1F4D36"),
+            Color.parseColor("#173B2A"), Color.parseColor("#ECFDF5"),
+            Color.parseColor("#A7F3D0"), Color.parseColor("#7FB69B"),
+            Color.parseColor("#10B981"), Color.parseColor("#6EE7B7"),
+            Color.parseColor("#123B2A")
+        )
+        "vermelho" -> Paleta(
+            Color.parseColor("#140607"), Color.parseColor("#2A0D10"),
+            Color.parseColor("#221014"), Color.parseColor("#30171C"),
+            Color.parseColor("#1A0B0E"), Color.parseColor("#4D232B"),
+            Color.parseColor("#3A1A20"), Color.parseColor("#FFF1F2"),
+            Color.parseColor("#FECDD3"), Color.parseColor("#C08A94"),
+            Color.parseColor("#F43F5E"), Color.parseColor("#FDA4AF"),
+            Color.parseColor("#3D1620")
+        )
+        // Automatico: segue o claro/escuro do celular.
+        "automatico" -> {
+            val noite = (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            paletaDoTema(if (noite) "marinho" else "branco")
+        }
+        // Azul marinho: o tema original do app.
+        else -> Paleta(
+            Color.parseColor("#05080F"), Color.parseColor("#0C1526"),
+            Color.parseColor("#111A2B"), Color.parseColor("#18243A"),
+            Color.parseColor("#0B1220"), Color.parseColor("#263650"),
+            Color.parseColor("#1C2A42"), Color.parseColor("#F8FAFC"),
+            Color.parseColor("#CBD5E1"), Color.parseColor("#8FA1B8"),
+            Color.parseColor("#3B82F6"), Color.parseColor("#60A5FA"),
+            Color.parseColor("#16283F")
+        )
+    }
+
+    private var temaAtual = "marinho"
+    private var familiaAtual = "manrope"
+    private lateinit var paleta: Paleta
+    private val FUNDO get() = paleta.fundo
+    private val FUNDO_TOPO get() = paleta.fundoTopo
+    private val CARTAO get() = paleta.cartao
+    private val CARTAO_ALTO get() = paleta.cartaoAlto
+    private val CAMPO get() = paleta.campo
+    private val BORDA get() = paleta.borda
+    private val BORDA_SUAVE get() = paleta.bordaSuave
+    private val TEXTO get() = paleta.texto
+    private val SUAVE get() = paleta.suave
+    private val APAGADO get() = paleta.apagado
+    private val AZUL get() = paleta.acento
+    private val AZUL_CLARO get() = paleta.acentoClaro
+    private val ACENTO_FUNDO get() = paleta.acentoFundo
+    private val VERDE = Color.parseColor("#10B981")
+    private val ROXO = Color.parseColor("#8B5CF6")
+    private val VERMELHO = Color.parseColor("#FB7185")
+
+    private val temas = listOf(
+        Triple("branco", "Branco", "Claro, fundo branco"),
+        Triple("preto", "Preto", "Preto de verdade, economiza bateria"),
+        Triple("marinho", "Azul marinho", "O tema original do app"),
+        Triple("roxo", "Roxo", "Escuro com roxo"),
+        Triple("verde", "Verde", "Escuro com verde"),
+        Triple("vermelho", "Vermelho", "Escuro com vermelho"),
+        Triple("automatico", "Automático", "Segue o claro/escuro do celular")
+    )
+
+    private val familias = listOf(
+        "manrope" to "Manrope",
+        "spacegrotesk" to "Space Grotesk",
+        "sora" to "Sora",
+        "bricolage" to "Bricolage Grotesque",
+        "playfair" to "Playfair Display",
+        "jetbrainsmono" to "JetBrains Mono",
+        "baloo2" to "Baloo 2",
+        "bebasneue" to "Bebas Neue"
+    )
+
+    private fun carregarAparencia() {
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        temaAtual = prefs.getString("tema", "marinho") ?: "marinho"
+        familiaAtual = prefs.getString("fonte", "manrope") ?: "manrope"
+        paleta = paletaDoTema(temaAtual)
+    }
+
+    // Barra de status, navegacao e fundo da janela acompanham o tema.
+    private fun aplicarTemaNaJanela() {
+        window.statusBarColor = FUNDO_TOPO
+        window.navigationBarColor = FUNDO
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(FUNDO))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val controlador = window.insetsController
+            val mascara = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            controlador?.setSystemBarsAppearance(if (paleta.claro) mascara else 0, mascara)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (paleta.claro) {
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            } else 0
+        }
+    }
+
+    // Trocar fonte/tema: guarda, remonta a tela inteira na hora e volta
+    // para a pagina de onde ele escolheu, para ver o resultado ali mesmo.
+    private fun reconstruir(depois: () -> Unit) {
+        val linkGuardado = if (::urlInput.isInitialized) urlInput.text.toString() else ""
+        buildUi()
+        if (linkGuardado.isNotEmpty()) urlInput.setText(linkGuardado)
+        mostrarHistorico()
+        if (engineReady) {
+            statusText.text = "Pronto! Cole o link e toque em Baixar."
+            setControlsEnabled(true)
+        }
+        depois()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        carregarAparencia()
         buildUi()
         mostrarHistorico()
         handleShareIntent(intent)
@@ -237,23 +376,112 @@ class MainActivity : Activity() {
             cornerRadius = dp(raio).toFloat()
         }
         return RippleDrawable(
-            ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), fundo, mascara
+            ColorStateList.valueOf(
+                Color.parseColor(if (paleta.claro) "#1F000000" else "#33FFFFFF")
+            ), fundo, mascara
         )
     }
 
-    // Uma so tipografia no app inteiro: Manrope embutida no APK (nao e a
-    // fonte padrao do Android), peso por hierarquia.
-    private val fontesManrope = mutableMapOf<Int, Typeface>()
-    private fun fonte(peso: Int): Typeface = fontesManrope.getOrPut(peso) {
-        val recurso = when {
+    // Uma so tipografia no app inteiro por vez: a familia que o Fernando
+    // escolher nas configuracoes (8 opcoes livres embutidas no APK),
+    // peso por hierarquia. Bebas Neue so tem um peso (e so maiuscula);
+    // Space Grotesk vai ate 700.
+    private val fontesCache = mutableMapOf<String, Typeface>()
+    private fun recursoFonte(familia: String, peso: Int): Int = when (familia) {
+        "spacegrotesk" -> when {
+            peso >= 700 -> R.font.spacegrotesk_700
+            peso >= 600 -> R.font.spacegrotesk_600
+            peso >= 500 -> R.font.spacegrotesk_500
+            else -> R.font.spacegrotesk_400
+        }
+        "sora" -> when {
+            peso >= 800 -> R.font.sora_800
+            peso >= 700 -> R.font.sora_700
+            peso >= 600 -> R.font.sora_600
+            peso >= 500 -> R.font.sora_500
+            else -> R.font.sora_400
+        }
+        "bricolage" -> when {
+            peso >= 800 -> R.font.bricolage_800
+            peso >= 700 -> R.font.bricolage_700
+            peso >= 600 -> R.font.bricolage_600
+            peso >= 500 -> R.font.bricolage_500
+            else -> R.font.bricolage_400
+        }
+        "playfair" -> when {
+            peso >= 800 -> R.font.playfair_800
+            peso >= 700 -> R.font.playfair_700
+            peso >= 600 -> R.font.playfair_600
+            peso >= 500 -> R.font.playfair_500
+            else -> R.font.playfair_400
+        }
+        "jetbrainsmono" -> when {
+            peso >= 800 -> R.font.jetbrainsmono_800
+            peso >= 700 -> R.font.jetbrainsmono_700
+            peso >= 600 -> R.font.jetbrainsmono_600
+            peso >= 500 -> R.font.jetbrainsmono_500
+            else -> R.font.jetbrainsmono_400
+        }
+        "baloo2" -> when {
+            peso >= 800 -> R.font.baloo2_800
+            peso >= 700 -> R.font.baloo2_700
+            peso >= 600 -> R.font.baloo2_600
+            peso >= 500 -> R.font.baloo2_500
+            else -> R.font.baloo2_400
+        }
+        "bebasneue" -> R.font.bebasneue_400
+        else -> when {
             peso >= 800 -> R.font.manrope_800
             peso >= 700 -> R.font.manrope_700
             peso >= 600 -> R.font.manrope_600
             peso >= 500 -> R.font.manrope_500
             else -> R.font.manrope_400
         }
-        androidx.core.content.res.ResourcesCompat.getFont(this, recurso)
-            ?: Typeface.DEFAULT
+    }
+
+    private fun fonteDe(familia: String, peso: Int): Typeface =
+        fontesCache.getOrPut(familia + "_" + peso) {
+            androidx.core.content.res.ResourcesCompat.getFont(
+                this, recursoFonte(familia, peso)
+            ) ?: Typeface.DEFAULT
+        }
+
+    private fun fonte(peso: Int): Typeface = fonteDe(familiaAtual, peso)
+
+    // Dialogo tambem entra na fonte e no tema escolhidos (titulo, texto,
+    // botoes e fundo), nao fica com a cara fixa do tema do Android.
+    private fun estilizarDialogo(dialogo: AlertDialog, manterCores: Boolean = false) {
+        if (!manterCores) {
+            dialogo.window?.setBackgroundDrawable(arredondado(CARTAO, 20, BORDA_SUAVE))
+        }
+        fun aplicar(view: View) {
+            when (view) {
+                is Button -> {
+                    view.typeface = fonte(700)
+                    if (!manterCores) view.setTextColor(AZUL_CLARO)
+                }
+                is EditText -> {
+                    view.typeface = fonte(400)
+                    if (!manterCores) {
+                        view.setTextColor(TEXTO)
+                        view.setHintTextColor(APAGADO)
+                    }
+                }
+                is TextView -> {
+                    val titulo = view.id == android.R.id.title
+                    view.typeface = fonte(if (titulo) 700 else 500)
+                    if (!manterCores) {
+                        view.setTextColor(
+                            if (view.id == android.R.id.message) SUAVE else TEXTO
+                        )
+                    }
+                }
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) aplicar(view.getChildAt(i))
+            }
+        }
+        dialogo.window?.decorView?.let { aplicar(it) }
     }
 
     private fun TextView.estilo(tamanho: Float, cor: Int, peso: Int = 400, espacamento: Float = 0f) {
@@ -311,10 +539,12 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        aplicarTemaNaJanela()
+        folhaOpcoes = null
         rolagem = ScrollView(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(FUNDO_TOPO, FUNDO, Color.BLACK)
+                intArrayOf(FUNDO_TOPO, FUNDO, FUNDO)
             )
             isVerticalScrollBarEnabled = false
         }
@@ -348,9 +578,9 @@ class MainActivity : Activity() {
         })
         linhaNome.addView(TextView(this).apply {
             text = "PRO"
-            estilo(10f, Color.parseColor("#DDD6FE"), 700, 0.12f)
+            estilo(10f, AZUL_CLARO, 700, 0.12f)
             gravity = Gravity.CENTER
-            background = gradiente(intArrayOf(Color.parseColor("#312E81"), Color.parseColor("#1E1B4B")), 999)
+            background = arredondado(ACENTO_FUNDO, 999)
             setPadding(dp(8), dp(3), dp(8), dp(3))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -368,7 +598,7 @@ class MainActivity : Activity() {
         cabecalho.addView(titulos)
         fun botaoTopo(recurso: Int, acao: () -> Unit) = ImageView(this).apply {
             setImageResource(recurso)
-            setColorFilter(Color.parseColor("#C9D4E3"))
+            setColorFilter(SUAVE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = tocavel(superficie(14), 14)
@@ -383,12 +613,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(1, dp(18))
         })
 
-        // Cartao do link: campo + colar/limpar.
+        // Campo do link + colar/limpar direto no fundo, sem o bloco
+        // mais claro atras (pedido dele na 1.9).
         val cartaoLink = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = superficie(24)
-            elevation = dp(6).toFloat()
-            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         urlInput = EditText(this).apply {
             hint = "Cole um link do YouTube..."
@@ -401,7 +629,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(48), dp(12), dp(48), dp(12))
             background = gradienteVertical(
-                intArrayOf(Color.parseColor("#0A101D"), CAMPO), 16, BORDA
+                intArrayOf(CAMPO, CAMPO), 16, BORDA
             )
         }
         val caixaCampo = FrameLayout(this)
@@ -425,16 +653,16 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        btnPaste = botao("Colar link", gradienteVertical(intArrayOf(Color.parseColor("#16283F"), Color.parseColor("#101D30")), 14, Color.parseColor("#2A4A66")), 44, 13f).apply {
-            setTextColor(Color.parseColor("#A9D1F5"))
-            iconeNoBotao(this, R.drawable.ic_paste, Color.parseColor("#A9D1F5"), 19)
+        btnPaste = botao("Colar link", gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 14, BORDA), 44, 13f).apply {
+            setTextColor(AZUL_CLARO)
+            iconeNoBotao(this, R.drawable.ic_paste, AZUL_CLARO, 19)
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }
             setOnClickListener { pasteFromClipboard() }
         }
-        btnClear = botao("Limpar", gradienteVertical(intArrayOf(Color.parseColor("#2A161C"), Color.parseColor("#1D1015")), 14, Color.parseColor("#5A2A33")), 44, 13f).apply {
-            setTextColor(Color.parseColor("#F2A0A8"))
-            iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 19)
+        btnClear = botao("Limpar", gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 14, BORDA), 44, 13f).apply {
+            setTextColor(VERMELHO)
+            iconeNoBotao(this, R.drawable.ic_trash, VERMELHO, 19)
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(6) }
             setOnClickListener { urlInput.setText("") }
@@ -444,29 +672,49 @@ class MainActivity : Activity() {
         cartaoLink.addView(actionRow)
         root.addView(cartaoLink)
 
-        // Um botao so: abre a barra com as opcoes MP4/MP3 e recolhe.
-        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 52, 15.5f).apply {
-            elevation = dp(8).toFloat()
+        // BAIXAR e Opcoes sao botoes separados: o BAIXAR expande so
+        // video MP4 e audio MP3; os seis ajustes ficam na folha do
+        // botao Opcoes (pedido dele na 1.9).
+        val linhaBaixar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
+        }
+        btnBaixar = botao("Baixar", gradiente(intArrayOf(AZUL, AZUL_CLARO)), 52, 15.5f).apply {
+            setTextColor(Color.WHITE)
+            elevation = dp(8).toFloat()
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
             setOnClickListener { alternarOpcoes() }
         }
-        root.addView(btnBaixar)
+        btnOpcoes = botao("Opções", superficie(16), 52, 14f).apply {
+            setTextColor(TEXTO)
+            iconeNoBotao(this, R.drawable.ic_opcoes, TEXTO, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(52)
+            ).apply { marginStart = dp(10) }
+            setOnClickListener { abrirFolhaOpcoes() }
+        }
+        linhaBaixar.addView(btnBaixar)
+        linhaBaixar.addView(btnOpcoes)
+        root.addView(linhaBaixar)
 
         opcoesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 48, 14f).apply {
-            iconeNoBotao(this, R.drawable.ic_video)
+        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(AZUL, AZUL_CLARO)), 48, 14f).apply {
+            setTextColor(Color.WHITE)
+            iconeNoBotao(this, R.drawable.ic_video, Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981"))), 48, 14f).apply {
-            iconeNoBotao(this, R.drawable.ic_headphones)
+        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), VERDE)), 48, 14f).apply {
+            setTextColor(Color.WHITE)
+            iconeNoBotao(this, R.drawable.ic_headphones, Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
@@ -474,62 +722,6 @@ class MainActivity : Activity() {
         }
         opcoesBox.addView(btnMp4)
         opcoesBox.addView(btnMp3)
-        fun botaoOpcao(rotulo: String, acao: () -> Unit): Button =
-            botao(rotulo, gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE), 48, 11.5f).apply {
-                isAllCaps = false
-                typeface = fonte(600)
-                letterSpacing = 0f
-                setTextColor(SUAVE)
-                maxLines = 2
-                gravity = Gravity.CENTER
-                setLineSpacing(0f, 1.15f)
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-                setOnClickListener { acao() }
-            }
-        val linhaOpcoes1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        btnQualidade = botaoOpcao("Qualidade: Auto") {
-            qualidadeIdx = (qualidadeIdx + 1) % 5
-            atualizarRotulosOpcoes()
-        }
-        btnLegenda = botaoOpcao("Legenda: Não") {
-            baixarLegenda = !baixarLegenda
-            atualizarRotulosOpcoes()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).apply {
-                marginStart = dp(8); marginEnd = dp(8)
-            }
-        }
-        btnPlaylist = botaoOpcao("Playlist: Não") {
-            baixarPlaylist = !baixarPlaylist
-            atualizarRotulosOpcoes()
-        }
-        linhaOpcoes1.addView(btnQualidade)
-        linhaOpcoes1.addView(btnLegenda)
-        linhaOpcoes1.addView(btnPlaylist)
-        opcoesBox.addView(linhaOpcoes1)
-        val linhaOpcoes2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        btnTrecho = botaoOpcao("Trecho") { dialogoTrecho() }
-        btnNome = botaoOpcao("Renomear") { dialogoNome() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).apply {
-                marginStart = dp(8); marginEnd = dp(8)
-            }
-        }
-        btnFila = botaoOpcao("Fila (0)") { adicionarFila() }
-        linhaOpcoes2.addView(btnTrecho)
-        linhaOpcoes2.addView(btnNome)
-        linhaOpcoes2.addView(btnFila)
-        opcoesBox.addView(linhaOpcoes2)
         root.addView(opcoesBox)
 
         // Estado em cartao, como na foto.
@@ -566,6 +758,7 @@ class MainActivity : Activity() {
             gradiente(intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EF4444"))),
             54, 15f
         ).apply {
+            setTextColor(Color.WHITE)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
@@ -582,7 +775,7 @@ class MainActivity : Activity() {
         root.addView(btnRetry)
 
         btnUpdate = botao("Atualizar motor (yt-dlp)", superficie(16), 52, 13.5f).apply {
-            iconeNoBotao(this, R.drawable.ic_refresh, Color.parseColor("#C9D4E3"), 19)
+            iconeNoBotao(this, R.drawable.ic_refresh, SUAVE, 19)
             isEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
@@ -608,7 +801,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setPadding(dp(48), dp(8), dp(16), dp(8))
             background = gradienteVertical(
-                intArrayOf(Color.parseColor("#0A101D"), CAMPO), 999, BORDA_SUAVE
+                intArrayOf(CAMPO, CAMPO), 999, BORDA_SUAVE
             )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
@@ -636,17 +829,17 @@ class MainActivity : Activity() {
             visibility = View.GONE
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(FUNDO_TOPO, FUNDO, Color.BLACK)
+                intArrayOf(FUNDO_TOPO, FUNDO, FUNDO)
             )
         }
-        val palco = FrameLayout(this)
+        palco = FrameLayout(this)
         palco.addView(scroll)
         palco.addView(paginaBox)
         setContentView(palco)
         alternarOpcoes(false)
         animarEntrada(cabecalho, 0)
         animarEntrada(cartaoLink, 60)
-        animarEntrada(btnBaixar, 120)
+        animarEntrada(linhaBaixar, 120)
     }
 
     private fun alternarOpcoes(abrir: Boolean = !opcoesAbertas) {
@@ -688,13 +881,128 @@ class MainActivity : Activity() {
             opcoesBox.layoutParams.height = LinearLayout.LayoutParams.WRAP_CONTENT
         }
         val baixar = resources.getDrawable(R.drawable.ic_download, theme).mutate()
-        baixar.setTint(TEXTO); baixar.setBounds(0, 0, dp(21), dp(21))
+        baixar.setTint(Color.WHITE); baixar.setBounds(0, 0, dp(21), dp(21))
         val seta = resources.getDrawable(
             if (abrir) R.drawable.ic_expand_less else R.drawable.ic_expand_more, theme
         ).mutate()
-        seta.setTint(TEXTO); seta.setBounds(0, 0, dp(21), dp(21))
+        seta.setTint(Color.WHITE); seta.setBounds(0, 0, dp(21), dp(21))
         btnBaixar.setCompoundDrawables(baixar, null, seta, null)
         btnBaixar.compoundDrawablePadding = dp(8)
+    }
+
+    // Folha de baixo com os seis ajustes, aberta pelo botao Opcoes.
+    private fun abrirFolhaOpcoes() {
+        if (folhaOpcoes != null) return
+        val overlay = FrameLayout(this)
+        val cortina = View(this).apply {
+            setBackgroundColor(Color.parseColor("#99000000"))
+            setOnClickListener { fecharFolhaOpcoes() }
+        }
+        overlay.addView(cortina, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val folha = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 24, BORDA_SUAVE).apply {
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+            }
+            elevation = dp(12).toFloat()
+            setPadding(dp(16), dp(10), dp(16), dp(24))
+        }
+        folha.addView(View(this).apply {
+            background = arredondado(BORDA, 999)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(14)
+            }
+        })
+        folha.addView(TextView(this).apply {
+            text = "Opções"
+            estilo(19f, TEXTO, 800, -0.01f)
+        })
+        folha.addView(TextView(this).apply {
+            text = "Valem para o próximo download."
+            estilo(12.5f, APAGADO, 400)
+            setPadding(0, dp(3), 0, dp(14))
+        })
+        fun botaoOpcao(rotulo: String, acao: () -> Unit): Button =
+            botao(rotulo, gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE), 56, 12f).apply {
+                isAllCaps = false
+                typeface = fonte(600)
+                letterSpacing = 0f
+                setTextColor(SUAVE)
+                maxLines = 2
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.15f)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
+                setOnClickListener { acao() }
+            }
+        val linha1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        btnQualidade = botaoOpcao("Qualidade") {
+            qualidadeIdx = (qualidadeIdx + 1) % 5
+            atualizarRotulosOpcoes()
+        }
+        btnLegenda = botaoOpcao("Legenda") {
+            baixarLegenda = !baixarLegenda
+            atualizarRotulosOpcoes()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            }
+        }
+        btnPlaylist = botaoOpcao("Playlist") {
+            baixarPlaylist = !baixarPlaylist
+            atualizarRotulosOpcoes()
+        }
+        linha1.addView(btnQualidade)
+        linha1.addView(btnLegenda)
+        linha1.addView(btnPlaylist)
+        folha.addView(linha1)
+        val linha2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        btnTrecho = botaoOpcao("Trecho") { dialogoTrecho() }
+        btnNome = botaoOpcao("Renomear") { dialogoNome() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = dp(8); marginEnd = dp(8)
+            }
+        }
+        btnFila = botaoOpcao("Fila") { adicionarFila() }
+        linha2.addView(btnTrecho)
+        linha2.addView(btnNome)
+        linha2.addView(btnFila)
+        folha.addView(linha2)
+        overlay.addView(folha, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ))
+        folhaOpcoes = overlay
+        palco.addView(overlay)
+        atualizarRotulosOpcoes()
+        cortina.alpha = 0f
+        cortina.animate().alpha(1f).setDuration(200).start()
+        folha.translationY = dp(340).toFloat()
+        folha.animate().translationY(0f).setDuration(280)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    private fun fecharFolhaOpcoes() {
+        val overlay = folhaOpcoes ?: return
+        folhaOpcoes = null
+        val folha = overlay.getChildAt(1)
+        overlay.getChildAt(0).animate().alpha(0f).setDuration(200).start()
+        folha.animate().translationY(dp(340).toFloat()).setDuration(240)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { palco.removeView(overlay) }.start()
     }
 
     private fun ditarLink() {
@@ -737,8 +1045,10 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            folhaOpcoes != null -> fecharFolhaOpcoes()
             emTelaCheia -> alternarTelaCheia()
-            paginaAtual == "historico" -> abrirConfiguracoes()
+            paginaAtual == "historico" || paginaAtual == "fonte" ||
+                paginaAtual == "temas" -> abrirConfiguracoes()
             paginaAtual != null -> fecharPagina()
             else -> super.onBackPressed()
         }
@@ -826,6 +1136,8 @@ class MainActivity : Activity() {
     private fun setControlsEnabled(enabled: Boolean) {
         val ativo = enabled && !isDownloading
         btnBaixar.isEnabled = ativo
+        btnOpcoes.isEnabled = ativo
+        btnOpcoes.alpha = if (ativo) 1f else 0.55f
         btnMp4.isEnabled = ativo
         btnMp3.isEnabled = ativo
         btnUpdate.isEnabled = ativo && engineReady
@@ -1331,7 +1643,7 @@ class MainActivity : Activity() {
             setColorFilter(AZUL_CLARO)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = arredondado(Color.parseColor("#16283F"), 14)
+            background = arredondado(ACENTO_FUNDO, 14)
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
         })
         val textos = LinearLayout(this).apply {
@@ -1356,7 +1668,7 @@ class MainActivity : Activity() {
             linha.addView(TextView(this).apply {
                 text = selo
                 estilo(11.5f, AZUL_CLARO, 700)
-                background = arredondado(Color.parseColor("#16283F"), 999)
+                background = arredondado(ACENTO_FUNDO, 999)
                 setPadding(dp(9), dp(4), dp(9), dp(4))
             })
         } else {
@@ -1387,6 +1699,14 @@ class MainActivity : Activity() {
             R.drawable.ic_history, "Histórico",
             if (totalHistorico == 1) "1 arquivo baixado" else "$totalHistorico arquivos baixados"
         ) { abrirHistorico() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_fonte, "Fonte",
+            familias.firstOrNull { it.first == familiaAtual }?.second ?: "Manrope"
+        ) { abrirSeletorFonte() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_tema, "Temas",
+            temas.firstOrNull { it.first == temaAtual }?.second ?: "Azul marinho"
+        ) { abrirSeletorTema() })
         pagina.addView(linhaOpcao(
             R.drawable.ic_refresh, "Atualizar motor",
             "Baixa a versão mais nova do yt-dlp"
@@ -1427,9 +1747,152 @@ class MainActivity : Activity() {
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "1.8"
+            "1.9"
         ) { })
         mostrarPagina("configuracoes", pagina)
+    }
+
+    // Escolher a fonte: cada opcao aparece escrita nela mesma.
+    private fun abrirSeletorFonte() {
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        pagina.addView(cabecalhoPagina("Fonte") { abrirConfiguracoes() })
+        pagina.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, dp(20))
+        })
+        for ((id, nome) in familias) {
+            val atual = id == familiaAtual
+            val linha = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = tocavel(
+                    if (atual) gradienteVertical(
+                        intArrayOf(CARTAO_ALTO, CARTAO), 18, AZUL
+                    ) else superficie(18), 18
+                )
+                elevation = dp(2).toFloat()
+                setPadding(dp(16), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+                setOnClickListener {
+                    if (!atual) {
+                        familiaAtual = id
+                        getSharedPreferences("baixar", Context.MODE_PRIVATE).edit()
+                            .putString("fonte", id).apply()
+                        reconstruir { abrirSeletorFonte() }
+                    }
+                }
+            }
+            val textos = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            textos.addView(TextView(this).apply {
+                text = nome
+                textSize = 18f
+                setTextColor(TEXTO)
+                typeface = fonteDe(id, 700)
+                includeFontPadding = false
+            })
+            textos.addView(TextView(this).apply {
+                text = "Baixar vídeo MP4 · 1080p · 45,2 MB"
+                textSize = 13f
+                setTextColor(APAGADO)
+                typeface = fonteDe(id, 400)
+                includeFontPadding = false
+                setPadding(0, dp(3), 0, 0)
+            })
+            linha.addView(textos)
+            if (atual) {
+                linha.addView(TextView(this).apply {
+                    text = "Atual"
+                    estilo(11.5f, AZUL_CLARO, 700)
+                    background = arredondado(ACENTO_FUNDO, 999)
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                })
+            }
+            pagina.addView(linha)
+        }
+        mostrarPagina("fonte", pagina)
+    }
+
+    // Escolher o tema: bolinha com a cor de cada um.
+    private fun abrirSeletorTema() {
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        pagina.addView(cabecalhoPagina("Temas") { abrirConfiguracoes() })
+        pagina.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, dp(20))
+        })
+        for ((id, nome, descricao) in temas) {
+            val atual = id == temaAtual
+            val amostra = paletaDoTema(id)
+            val linha = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = tocavel(
+                    if (atual) gradienteVertical(
+                        intArrayOf(CARTAO_ALTO, CARTAO), 18, AZUL
+                    ) else superficie(18), 18
+                )
+                elevation = dp(2).toFloat()
+                setPadding(dp(14), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+                setOnClickListener {
+                    if (!atual) {
+                        temaAtual = id
+                        paleta = paletaDoTema(id)
+                        getSharedPreferences("baixar", Context.MODE_PRIVATE).edit()
+                            .putString("tema", id).apply()
+                        reconstruir { abrirSeletorTema() }
+                    }
+                }
+            }
+            linha.addView(View(this).apply {
+                background = gradiente(
+                    intArrayOf(amostra.fundoTopo, amostra.acento), 999
+                ).apply { setStroke(dp(1), BORDA) }
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            })
+            val textos = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            textos.addView(TextView(this).apply {
+                text = nome
+                estilo(15.5f, TEXTO, 600)
+            })
+            textos.addView(TextView(this).apply {
+                text = descricao
+                estilo(12.5f, APAGADO, 400)
+                setPadding(0, dp(2), 0, 0)
+            })
+            linha.addView(textos)
+            if (atual) {
+                linha.addView(TextView(this).apply {
+                    text = "Atual"
+                    estilo(11.5f, AZUL_CLARO, 700)
+                    background = arredondado(ACENTO_FUNDO, 999)
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                })
+            }
+            pagina.addView(linha)
+        }
+        mostrarPagina("temas", pagina)
     }
 
     private fun abrirHistorico() {
@@ -1553,7 +2016,7 @@ class MainActivity : Activity() {
         })
         val tamanho = TextView(this).apply {
             estilo(10.5f, SUAVE, 500)
-            background = arredondado(Color.parseColor("#1B2942"), 999)
+            background = arredondado(ACENTO_FUNDO, 999)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -1615,7 +2078,7 @@ class MainActivity : Activity() {
                 setColorFilter(cor)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = arredondado(Color.parseColor("#1B2942"), 999)
+                background = arredondado(ACENTO_FUNDO, 999)
                 layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             })
             linha.addView(TextView(this).apply {
@@ -1633,6 +2096,7 @@ class MainActivity : Activity() {
             android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         )
         dialogo.show()
+        estilizarDialogo(dialogo, manterCores = true)
         caixa.alpha = 0f
         caixa.translationY = dp(16).toFloat()
         caixa.animate().alpha(1f).translationY(0f).setDuration(220)
@@ -1650,7 +2114,7 @@ class MainActivity : Activity() {
                 mostrarHistorico()
                 avisoBreve("Apagado do histórico.")
             }
-            .show()
+            .show().also { estilizarDialogo(it) }
     }
 
     private fun quadroNaoPreto(bitmap: Bitmap): Boolean {
@@ -2066,11 +2530,11 @@ class MainActivity : Activity() {
 
     private fun pintarChip(botao: Button, ativo: Boolean) {
         botao.background = tocavel(
-            if (ativo) gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9")), 16)
+            if (ativo) gradiente(intArrayOf(AZUL, AZUL_CLARO), 16)
             else gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE),
             16
         )
-        botao.setTextColor(if (ativo) TEXTO else SUAVE)
+        botao.setTextColor(if (ativo) Color.WHITE else SUAVE)
     }
 
     private fun dialogoTrecho() {
@@ -2108,7 +2572,7 @@ class MainActivity : Activity() {
                 atualizarRotulosOpcoes()
             }
             .setNegativeButton("Cancelar", null)
-            .show()
+            .show().also { estilizarDialogo(it) }
     }
 
     private fun dialogoNome() {
@@ -2132,7 +2596,7 @@ class MainActivity : Activity() {
                 atualizarRotulosOpcoes()
             }
             .setNegativeButton("Cancelar", null)
-            .show()
+            .show().also { estilizarDialogo(it) }
     }
 
     private fun podeBaixarNaRede(): Boolean {
@@ -2205,7 +2669,7 @@ class MainActivity : Activity() {
                 }
                 converterItem(item, destino)
             }
-            .show()
+            .show().also { estilizarDialogo(it) }
     }
 
     private fun arquivoFfmpeg(): File? {
