@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="atalho_colar_curto">Colar e baixar</string>
+    <string name="atalho_colar_longo">Colar o link copiado e baixar</string>
+    <string name="atalho_historico_curto">Histórico</string>
+    <string name="atalho_historico_longo">Abrir o histórico de downloads</string>
+</resources>

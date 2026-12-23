@@ -15,8 +15,8 @@ android {
         applicationId = "com.cysarnujon.baixar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.4"
+        versionCode = 17
+        versionName = "2.5"
 
         ndk {
             // Celulares do Fernando sao arm64. Sem armeabi-v7a, o APK nao
@@ -116,7 +116,11 @@ android {
                 "META-INF/*.version",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
-                "META-INF/NOTICE*"
+                "META-INF/NOTICE*",
+                "META-INF/*.kotlin_module",
+                "META-INF/com/android/build/gradle/*",
+                "kotlin/**",
+                "DebugProbesKt.bin"
             )
         }
     }
@@ -132,9 +136,9 @@ android {
 }
 
 dependencies {
-    implementation("androidx.appcompat:appcompat:1.7.1")
+    // 2.5 menor: appcompat e lifecycle sairam (o tema virou o do
+    // proprio Android e o codigo so usa o core).
     implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

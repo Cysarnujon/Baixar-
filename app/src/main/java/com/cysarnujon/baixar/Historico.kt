@@ -51,6 +51,13 @@ object Historico {
         salvar(context, atuais.take(MAX_ITENS))
     }
 
+    fun removerVarios(context: Context, itens: List<ItemHistorico>) {
+        val chaves = itens.map { it.nomeArquivo to it.dataMillis }.toSet()
+        salvar(context, listar(context).filterNot {
+            (it.nomeArquivo to it.dataMillis) in chaves
+        })
+    }
+
     fun remover(context: Context, item: ItemHistorico) {
         salvar(context, listar(context).filterNot {
             it.nomeArquivo == item.nomeArquivo && it.dataMillis == item.dataMillis

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="colar_baixar"
+        android:enabled="true"
+        android:icon="@drawable/ic_download"
+        android:shortcutShortLabel="@string/atalho_colar_curto"
+        android:shortcutLongLabel="@string/atalho_colar_longo">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.cysarnujon.baixar"
+            android:targetClass="com.cysarnujon.baixar.MainActivity">
+            <extra android:name="atalho" android:value="colar" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="historico"
+        android:enabled="true"
+        android:icon="@drawable/ic_history"
+        android:shortcutShortLabel="@string/atalho_historico_curto"
+        android:shortcutLongLabel="@string/atalho_historico_longo">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.cysarnujon.baixar"
+            android:targetClass="com.cysarnujon.baixar.MainActivity">
+            <extra android:name="atalho" android:value="historico" />
+        </intent>
+    </shortcut>
+</shortcuts>

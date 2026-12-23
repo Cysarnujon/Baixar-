@@ -38,6 +38,7 @@ class Aria2DownloadService : Service() {
         val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
         val fileName = intent?.getStringExtra(EXTRA_FILE_NAME).orEmpty()
         val mimeType = intent?.getStringExtra(EXTRA_MIME_TYPE).orEmpty()
+        val subpasta = intent?.getStringExtra(EXTRA_SUBPASTA)?.takeIf { it.isNotBlank() }
         val descriptor = MediaSourceRegistry.resolveDirectMedia(url)
 
         if (descriptor == null || fileName.isBlank() || mimeType.isBlank()) {
@@ -51,11 +52,11 @@ class Aria2DownloadService : Service() {
         serviceScope.launch {
             try {
                 val savedPath = withContext(Dispatchers.IO) {
-                    downloadAndSave(url, fileName, mimeType)
+                    downloadAndSave(url, fileName, mimeType, subpasta)
                 }
                 updateNotification("Download concluído: $fileName", 100, false)
             } catch (error: Exception) {
-                val fallbackQueued = runCatching { enqueueDownloadManagerFallback(url, fileName, mimeType) }.isSuccess
+                val fallbackQueued = runCatching { enqueueDownloadManagerFallback(url, fileName, mimeType, subpasta) }.isSuccess
                 val message = if (fallbackQueued) {
                     "aria2c não concluiu; DownloadManager assumiu o download."
                 } else {
@@ -71,7 +72,7 @@ class Aria2DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun downloadAndSave(url: String, fileName: String, mimeType: String): String {
+    private fun downloadAndSave(url: String, fileName: String, mimeType: String, subpasta: String?): String {
         val executable = installExecutable()
         val caBundle = createCaBundle()
         val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "aria2").apply {
@@ -118,12 +119,12 @@ class Aria2DownloadService : Service() {
         if (!downloaded.isFile || downloaded.length() <= 0L) {
             throw IllegalStateException("O aria2c terminou sem gerar o arquivo.")
         }
-        val saved = publishToDownloads(downloaded, mimeType)
+        val saved = publishToDownloads(downloaded, mimeType, subpasta)
         downloaded.delete()
         return saved
     }
 
-    private fun enqueueDownloadManagerFallback(url: String, fileName: String, mimeType: String) {
+    private fun enqueueDownloadManagerFallback(url: String, fileName: String, mimeType: String, subpasta: String?) {
         val request = android.app.DownloadManager.Request(Uri.parse(url)).apply {
             setTitle(fileName)
             setDescription("Download retomado pelo DownloadManager do Android")
@@ -133,7 +134,7 @@ class Aria2DownloadService : Service() {
             setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalPublicDir(
                 Environment.DIRECTORY_DOWNLOADS,
-                "Baixar/$fileName"
+                if (subpasta != null) "Baixar/$subpasta/$fileName" else "Baixar/$fileName"
             )
         }
         val manager = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
@@ -192,12 +193,12 @@ class Aria2DownloadService : Service() {
         }.distinct()
     }
 
-    private fun publishToDownloads(source: File, mimeType: String): String {
+    private fun publishToDownloads(source: File, mimeType: String, subpasta: String?): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Baixar")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Baixar" + (subpasta?.let { "/$it" } ?: ""))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -213,13 +214,13 @@ class Aria2DownloadService : Service() {
                 contentResolver.delete(uri, null, null)
                 throw error
             }
-            return "Downloads/Baixar/${source.name}"
+            return "Downloads/Baixar/" + (subpasta?.let { "$it/" } ?: "") + source.name
         }
 
         @Suppress("DEPRECATION")
         val directory = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "Baixar"
+            if (subpasta != null) "Baixar/$subpasta" else "Baixar"
         ).apply { mkdirs() }
         val destination = File(directory, source.name)
         source.copyTo(destination, overwrite = true)
@@ -269,6 +270,7 @@ class Aria2DownloadService : Service() {
         private const val EXTRA_URL = "extra_url"
         private const val EXTRA_FILE_NAME = "extra_file_name"
         private const val EXTRA_MIME_TYPE = "extra_mime_type"
+        private const val EXTRA_SUBPASTA = "extra_subpasta"
         private const val ASSET_PATH = "aria2/aria2c-arm64"
 
         fun isSupported(context: Context): Boolean {
@@ -276,11 +278,12 @@ class Aria2DownloadService : Service() {
             return runCatching { context.assets.open(ASSET_PATH).close(); true }.getOrDefault(false)
         }
 
-        fun start(context: Context, url: String, media: DirectMediaDescriptor) {
+        fun start(context: Context, url: String, media: DirectMediaDescriptor, subpasta: String? = null) {
             val intent = Intent(context, Aria2DownloadService::class.java).apply {
                 putExtra(EXTRA_URL, url)
                 putExtra(EXTRA_FILE_NAME, media.fileName)
                 putExtra(EXTRA_MIME_TYPE, media.mimeType)
+                putExtra(EXTRA_SUBPASTA, subpasta)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

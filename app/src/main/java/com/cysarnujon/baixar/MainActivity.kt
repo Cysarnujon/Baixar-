@@ -75,6 +75,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -108,6 +109,7 @@ class MainActivity : Activity() {
     private lateinit var previaImagem: ImageView
     private lateinit var previaTitulo: TextView
     private lateinit var previaMeta: TextView
+    private lateinit var previaQualidades: TextView
     private var previaJob: Job? = null
     private var previaUrlAtual = ""
     private var processoAtualId: String? = null
@@ -133,6 +135,12 @@ class MainActivity : Activity() {
     private lateinit var btnNome: Button
     private lateinit var btnFila: Button
     private var ultimaUriSalva: String? = null
+    // 2.5: tamanhos por qualidade vindos da previa (altura -> bytes),
+    // link copiado ja oferecido e rede observada p/ o agendado no Wi-Fi.
+    private var tamanhosQualidade: Map<Int, Long> = emptyMap()
+    private var linkOferecido = ""
+    private var redeCallback: ConnectivityManager.NetworkCallback? = null
+    private var ultimaNotificacaoPct = -1
 
     private var videoPlayer: MediaPlayer? = null
     private var caixaPlayerAtiva: FrameLayout? = null
@@ -351,6 +359,44 @@ class MainActivity : Activity() {
         handleShareIntent(intent)
         pedirPermissaoNotificacao()
         initEngine()
+        observarRede()
+        verificarAgendados()
+        verificarAtualizacaoApp(silencioso = true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Link copiado (2.5): ao voltar para o app, se copiou um link
+        // novo, oferece colar e baixar. Uma vez por link, sem insistir.
+        if (!hasFocus || isDownloading || paginaAtual != null) return
+        if (!::urlInput.isInitialized) return
+        runCatching {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val texto = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            val url = MediaSourceRegistry.extractUrl(texto) ?: return@runCatching
+            val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+            if (url == linkOferecido || url == prefs.getString("link_oferecido", "") ||
+                urlInput.text.toString().contains(url)
+            ) {
+                return@runCatching
+            }
+            linkOferecido = url
+            prefs.edit().putString("link_oferecido", url).apply()
+            val fonte = MediaSourceRegistry.nomeFonte(url)
+            AlertDialog.Builder(this)
+                .setTitle("Link copiado")
+                .setMessage(
+                    (if (fonte != null) "Link do $fonte copiado. " else "Link copiado. ") +
+                        "Quer colar aqui para baixar?"
+                )
+                .setPositiveButton("Colar") { _, _ ->
+                    urlInput.setText(url)
+                    alternarOpcoes(true)
+                }
+                .setNegativeButton("Agora não", null)
+                .show().also { estilizarDialogo(it) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -370,6 +416,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        redeCallback?.let { cb ->
+            runCatching {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(cb)
+            }
+        }
         pararPlayers()
         super.onDestroy()
         scope.cancel()
@@ -718,8 +770,14 @@ class MainActivity : Activity() {
             estilo(12.5f, APAGADO, 400)
             setPadding(0, dp(4), 0, 0)
         }
+        previaQualidades = TextView(this).apply {
+            estilo(12f, SUAVE, 500)
+            setPadding(0, dp(3), 0, 0)
+            visibility = View.GONE
+        }
         previaTextos.addView(previaTitulo)
         previaTextos.addView(previaMeta)
+        previaTextos.addView(previaQualidades)
         previaBox.addView(previaImagem)
         previaBox.addView(previaTextos)
         cartaoLink.addView(previaBox)
@@ -1029,10 +1087,7 @@ class MainActivity : Activity() {
         val linha1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        btnQualidade = botaoOpcao("Qualidade") {
-            qualidadeIdx = (qualidadeIdx + 1) % 5
-            atualizarRotulosOpcoes()
-        }
+        btnQualidade = botaoOpcao("Qualidade") { dialogoQualidade() }
         btnLegenda = botaoOpcao("Legenda") {
             baixarLegenda = !baixarLegenda
             atualizarRotulosOpcoes()
@@ -1133,6 +1188,19 @@ class MainActivity : Activity() {
             intent?.action == Intent.ACTION_VIEW -> intent.dataString?.trim()
             else -> null
         }
+        // Atalho da tela inicial (2.5): colar o link ou abrir o historico.
+        when (intent?.getStringExtra("atalho")) {
+            "colar" -> {
+                pasteFromClipboard()
+                alternarOpcoes(true)
+                return
+            }
+            "historico" -> {
+                abrirConfiguracoes()
+                abrirHistorico()
+                return
+            }
+        }
         if (!texto.isNullOrEmpty()) {
             val urls = Regex("https?://[^\\s<>\"']+").findAll(texto)
                 .map { it.value.trimEnd('.', ',', ';', ')', ']', '}', '>') }.toList()
@@ -1223,12 +1291,108 @@ class MainActivity : Activity() {
             }
         }
 
+
+    // Tamanho por qualidade (2.5): le os formatos que o motor ja
+    // trouxe na previa e soma video + melhor audio de cada altura.
+    // Reflexao de proposito: se a biblioteca mudar os campos, a
+    // previa segue sem tamanho em vez de quebrar o app.
+    private fun campoReflexo(obj: Any, nome: String): Any? = runCatching {
+        val getter = "get" + nome.replaceFirstChar { it.uppercase() }
+        obj.javaClass.methods.firstOrNull { it.name == getter && it.parameterCount == 0 }
+            ?.invoke(obj)
+    }.getOrNull()
+
+    private fun calcularTamanhos(info: Any?) {
+        tamanhosQualidade = emptyMap()
+        if (info == null) return
+        runCatching {
+            val formatos = campoReflexo(info, "formats") as? List<*> ?: return
+            data class Formato(
+                val altura: Int, val bytes: Long,
+                val temVideo: Boolean, val temAudio: Boolean, val mp4: Boolean
+            )
+            val lista = formatos.filterNotNull().mapNotNull { fmt ->
+                val bytes = (campoReflexo(fmt, "filesize") as? Number)?.toLong()
+                    ?: (campoReflexo(fmt, "filesizeApprox") as? Number)?.toLong()
+                    ?: return@mapNotNull null
+                if (bytes <= 0) return@mapNotNull null
+                val vcodec = campoReflexo(fmt, "vcodec")?.toString()
+                val acodec = campoReflexo(fmt, "acodec")?.toString()
+                Formato(
+                    altura = (campoReflexo(fmt, "height") as? Number)?.toInt() ?: 0,
+                    bytes = bytes,
+                    temVideo = !vcodec.isNullOrBlank() && vcodec != "none",
+                    temAudio = !acodec.isNullOrBlank() && acodec != "none",
+                    mp4 = campoReflexo(fmt, "ext")?.toString() == "mp4"
+                )
+            }
+            val melhorAudio = lista.filter { !it.temVideo && it.temAudio }
+                .maxOfOrNull { it.bytes } ?: 0L
+            val resultado = mutableMapOf<Int, Long>()
+            for (alvo in listOf(1080, 720, 480, 360)) {
+                val candidatos = lista.filter { it.temVideo && it.altura in 1..alvo }
+                val escolhido = candidatos.maxWithOrNull(
+                    compareBy<Formato> { it.altura }
+                        .thenBy { if (it.mp4) 1 else 0 }
+                        .thenBy { it.bytes }
+                ) ?: continue
+                resultado[alvo] = escolhido.bytes +
+                    if (escolhido.temAudio) 0L else melhorAudio
+            }
+            tamanhosQualidade = resultado
+        }
+        mostrarTamanhosPrevia()
+    }
+
+    private fun formatarBytes(bytes: Long): String = when {
+        bytes >= 1_000_000_000 -> String.format(Locale.US, "%.1f GB", bytes / 1e9)
+        bytes >= 1_000_000 -> String.format(Locale.US, "%.0f MB", bytes / 1e6)
+        else -> String.format(Locale.US, "%.0f KB", bytes / 1e3)
+    }
+
+    private fun mostrarTamanhosPrevia() {
+        if (!::previaQualidades.isInitialized) return
+        if (tamanhosQualidade.isEmpty()) {
+            previaQualidades.visibility = View.GONE
+            return
+        }
+        previaQualidades.text = listOf(1080, 720, 480, 360)
+            .mapNotNull { altura ->
+                tamanhosQualidade[altura]?.let { "${altura}p ≈ ${formatarBytes(it)}" }
+            }.joinToString(" · ")
+        previaQualidades.visibility = View.VISIBLE
+    }
+
+    private fun dialogoQualidade() {
+        val nomes = listOf("Auto", "1080p", "720p", "480p", "360p")
+        val alturas = listOf(0, 1080, 720, 480, 360)
+        val itens = nomes.mapIndexed { i, nome ->
+            val tamanho = tamanhosQualidade[alturas[i]]
+            nome + when {
+                i == qualidadeIdx -> "  (atual)"
+                tamanho != null -> "  ≈ " + formatarBytes(tamanho)
+                else -> ""
+            } + if (i == qualidadeIdx && tamanho != null) {
+                "  ≈ " + formatarBytes(tamanho)
+            } else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Qualidade do vídeo")
+            .setItems(itens) { _, qual ->
+                qualidadeIdx = qual
+                atualizarRotulosOpcoes()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show().also { estilizarDialogo(it) }
+    }
+
     private fun agendarPrevia(texto: String) {
         val url = Regex("https?://[^\\s<>\"']+").find(texto)?.value
             ?.trimEnd('.', ',', ';', ')', ']', '}', '>')
         if (url.isNullOrEmpty()) {
             previaJob?.cancel()
             previaUrlAtual = ""
+            tamanhosQualidade = emptyMap()
             if (::previaBox.isInitialized) previaBox.visibility = View.GONE
             return
         }
@@ -1241,6 +1405,8 @@ class MainActivity : Activity() {
             previaImagem.setImageDrawable(null)
             previaTitulo.text = "Buscando informações do link..."
             previaMeta.text = ""
+            previaQualidades.visibility = View.GONE
+            tamanhosQualidade = emptyMap()
             previaBox.visibility = View.VISIBLE
             try {
                 when {
@@ -1290,6 +1456,7 @@ class MainActivity : Activity() {
                             previaMeta.text = "Pode baixar mesmo assim."
                             return@launch
                         }
+                        calcularTamanhos(info)
                         previaTitulo.text =
                             info.title?.takeIf { it.isNotBlank() }
                                 ?: if (fonte != null) "Link do $fonte" else "Link recebido"
@@ -1354,6 +1521,7 @@ class MainActivity : Activity() {
                 previaMeta.text = "Pode baixar mesmo assim."
                 return
             }
+            calcularTamanhos(info)
             previaTitulo.text =
                 info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
             val dur = info.duration.toLong()
@@ -1373,6 +1541,7 @@ class MainActivity : Activity() {
         if (!isDownloading && engineUpdateJob?.isActive != true) {
             val info = buscarInfoMotor(url)
             if (url == previaUrlAtual && info != null) {
+                calcularTamanhos(info)
                 val dur = info.duration.toLong()
                 if (dur > 0) {
                     previaMeta.text = formatarDuracao(dur) +
@@ -1459,7 +1628,9 @@ class MainActivity : Activity() {
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
-        val ativo = enabled && !isDownloading
+        // Durante um download os botoes seguem ativos: tocar de novo
+        // poe mais links na fila (varios de uma vez, 2.5).
+        val ativo = enabled
         btnBaixar.isEnabled = ativo
         if (::btnOpcoes.isInitialized) {
             btnOpcoes.isEnabled = ativo
@@ -1467,12 +1638,12 @@ class MainActivity : Activity() {
         }
         btnMp4.isEnabled = ativo
         btnMp3.isEnabled = ativo
-        btnUpdate.isEnabled = ativo && engineReady
+        btnUpdate.isEnabled = ativo && engineReady && !isDownloading
         val alfa = if (ativo) 1f else 0.55f
         btnBaixar.alpha = alfa
         btnMp4.alpha = alfa
         btnMp3.alpha = alfa
-        btnUpdate.alpha = if (ativo && engineReady) 1f else 0.55f
+        btnUpdate.alpha = if (ativo && engineReady && !isDownloading) 1f else 0.55f
     }
 
     // Pedido do motor para qualquer site (2.4): YouTube, Instagram,
@@ -1492,6 +1663,7 @@ class MainActivity : Activity() {
             // Mais fragmentos em paralelo = baixa e prepara mais rapido.
             addOption("-N", "16")
             addOption("--socket-timeout", "15")
+            addOption("--buffer-size", "64K")
             addOption("--retries", "5")
             addOption("--fragment-retries", "5")
             if (outroCliente) addOption("--extractor-args", "youtube:player_client=android,ios,web")
@@ -1521,6 +1693,10 @@ class MainActivity : Activity() {
                 addOption("-x")
                 addOption("--audio-format", "mp3")
                 addOption("--audio-quality", "0")
+                // Capa e nome certinhos dentro do MP3 (2.5).
+                addOption("--embed-metadata")
+                addOption("--embed-thumbnail")
+                addOption("--convert-thumbnails", "jpg")
             } else {
                 // Formato direto MP4 (avc1) + M4A: juntar e copia, sem
                 // converter o video de novo (era a demora de processar).
@@ -1543,6 +1719,12 @@ class MainActivity : Activity() {
                     if (progress >= 0f) {
                         ultimoProgresso = progress.toInt().coerceIn(0, 100)
                         progressBar.setProgress(ultimoProgresso, true)
+                        if (ultimoProgresso != ultimaNotificacaoPct) {
+                            ultimaNotificacaoPct = ultimoProgresso
+                            ServicoDownload.progresso(
+                                this, "Baixando: $ultimoProgresso%", ultimoProgresso
+                            )
+                        }
                         val velocidade = linha?.let {
                             Regex("at\\s+([\\d.]+\\s*[KMG]iB/s)").find(it)?.groupValues?.get(1)
                         }
@@ -1553,6 +1735,7 @@ class MainActivity : Activity() {
                         }
                     } else {
                         statusText.text = "Processando / convertendo..."
+                        ServicoDownload.progresso(this, "Processando / convertendo...", -1)
                     }
                 }
             }
@@ -1573,6 +1756,14 @@ class MainActivity : Activity() {
         }
         if (lista.isEmpty()) {
             mostrarEstado("Cole um link primeiro.")
+            return
+        }
+        // Agendar para o Wi-Fi (2.5): sem Wi-Fi, guarda e baixa
+        // sozinho quando o Wi-Fi voltar.
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("agendar_wifi", false) && !estaNoWifi()) {
+            agendarLinks(lista, audioOnly)
+            avisoBreve("Agendado: baixa sozinho quando o Wi-Fi voltar.")
             return
         }
         if (!podeBaixarNaRede()) return
@@ -1613,14 +1804,14 @@ class MainActivity : Activity() {
     private fun baixarUm(rawUrl: String, audioOnly: Boolean, aoTerminar: () -> Unit) {
         // Arquivo direto (video, audio, foto, PDF, APK): caminho proprio.
         val directMedia = MediaSourceRegistry.resolveDirectMedia(rawUrl)
-        if (directMedia != null && !MediaSourceRegistry.isYouTubeUrl(rawUrl)) {
-            val troca = (directMedia.kind == MediaKind.VIDEO && audioOnly) ||
-                (directMedia.kind == MediaKind.AUDIO && !audioOnly)
-            if (troca) {
-                mostrarEstado(
-                    if (audioOnly) "O link informado é um vídeo. Escolha MP4 para baixá-lo."
-                    else "O link informado é um áudio. Escolha MP3 para baixá-lo."
-                )
+        // So o audio de qualquer video (2.5): video direto tocando em
+        // MP3 vai pelo motor, que extrai o audio.
+        val soAudioDeVideoDireto = directMedia?.kind == MediaKind.VIDEO && audioOnly
+        if (directMedia != null && !MediaSourceRegistry.isYouTubeUrl(rawUrl) &&
+            !soAudioDeVideoDireto
+        ) {
+            if (directMedia.kind == MediaKind.AUDIO && !audioOnly) {
+                mostrarEstado("O link informado é um áudio. Escolha MP3 para baixá-lo.", erro = true)
                 aoTerminar()
                 return
             }
@@ -1742,6 +1933,8 @@ class MainActivity : Activity() {
 
         isDownloading = true
         ultimoAudioOnly = audioOnly
+        ultimaNotificacaoPct = -1
+        ServicoDownload.progresso(this, "Preparando download...", -1)
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
         ultimoProgresso = 0
@@ -1819,15 +2012,20 @@ class MainActivity : Activity() {
                     val resultado = mutableListOf<Pair<String, String?>>()
                     midias.sortedBy { it.name }.forEach { arquivo ->
                         resultado.add(
-                            saveToDownloads(arquivo, audioOnly, mimeDe(arquivo.name)) to
-                                ultimaUriSalva
+                            saveToDownloads(
+                                arquivo, audioOnly, mimeDe(arquivo.name),
+                                subpastaDoSite(rawUrl)
+                            ) to ultimaUriSalva
                         )
                     }
                     // Legendas vao junto, na mesma pasta.
                     arquivos.filter { it.extension.lowercase() in listOf("srt", "vtt") }
                         .forEach { legenda ->
                             runCatching {
-                                saveToDownloads(legenda, false, "application/x-subrip")
+                                saveToDownloads(
+                                    legenda, false, "application/x-subrip",
+                                    subpastaDoSite(rawUrl)
+                                )
                             }
                         }
                     resultado
@@ -1842,6 +2040,7 @@ class MainActivity : Activity() {
                 )
                 salvos.forEach { (caminho, uriSalva) ->
                     val nome = caminho.substringAfterLast('/')
+                    apagarRepetidoAntigo(rawUrl, nome)
                     Historico.adicionar(
                         this@MainActivity,
                         ItemHistorico(
@@ -1854,12 +2053,16 @@ class MainActivity : Activity() {
                         )
                     )
                 }
-                notificarConcluido(primeiro.substringAfterLast('/'))
+                ServicoDownload.fim(
+                    this@MainActivity,
+                    "Download concluído: " + primeiro.substringAfterLast('/')
+                )
                 nomePersonalizado = ""
                 atualizarRotulosOpcoes()
                 mostrarHistorico()
             } catch (e: Exception) {
-                mostrarEstado(mensagemErroCurta(e, fonte) + " O que já baixou fica guardado para continuar.")
+                ServicoDownload.fim(this@MainActivity, "Não foi possível baixar. Toque para tentar de novo.")
+                mostrarEstado(mensagemErroCurta(e, fonte) + " O que já baixou fica guardado para continuar.", erro = true)
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = View.VISIBLE
                 // Volta pra frente da fila: Tentar de novo continua do .part.
@@ -1914,9 +2117,10 @@ class MainActivity : Activity() {
             return
         }
 
+        val subpasta = subpastaDoSite(rawUrl)
         if (Aria2DownloadService.isSupported(this)) {
             try {
-                Aria2DownloadService.start(this, rawUrl, media)
+                Aria2DownloadService.start(this, rawUrl, media, subpasta)
                 registrarDireto(rawUrl, media)
                 statusText.text = "Download enviado ao aria2c. Ele continuará em segundo plano e mostrará o progresso nas notificações."
                 progressBar.progress = 0
@@ -1934,22 +2138,74 @@ class MainActivity : Activity() {
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(false)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Baixar/" + media.fileName)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Baixar/" + subpasta + "/" + media.fileName)
             }
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
             registrarDireto(rawUrl, media)
             progressBar.progress = 0
-            statusText.text = "Download adicionado à fila do Android. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + media.fileName + "\nID: " + downloadId
+            statusText.text = "Download adicionado à fila do Android. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + subpasta + "/" + media.fileName + "\nID: " + downloadId
         } catch (e: Exception) {
             statusText.text = "Não foi possível iniciar o download: " + e.message
         }
     }
 
+
+    // Pasta por site (2.5): Downloads/Baixar/YouTube, /Spotify etc.
+    private fun subpastaDoSite(url: String): String =
+        MediaSourceRegistry.nomeFonte(url) ?: "Outros sites"
+
+    // Repetido (2.5): baixar de novo o mesmo link com o mesmo nome
+    // apaga o arquivo antigo em vez de acumular copia.
+    private fun apagarRepetidoAntigo(link: String, nome: String) {
+        val antigos = Historico.listar(this).filter {
+            it.link == link && it.nomeArquivo == nome
+        }
+        antigos.forEach { antigo ->
+            antigo.uri?.let { uri ->
+                runCatching { contentResolver.delete(Uri.parse(uri), null, null) }
+            }
+        }
+        if (antigos.isNotEmpty()) Historico.removerVarios(this, antigos)
+    }
+
+    // Limpeza manual nas configuracoes: mesmo nome de arquivo mais de
+    // uma vez no historico, fica o mais novo e os outros saem.
+    private fun apagarRepetidos() {
+        val itens = Historico.listar(this)
+        val repetidos = itens.groupBy { it.nomeArquivo.lowercase() }
+            .values.flatMap { grupo -> grupo.drop(1) }
+        if (repetidos.isEmpty()) {
+            avisoBreve("Nenhum arquivo repetido.")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Apagar repetidos?")
+            .setMessage(
+                repetidos.size.toString() +
+                    if (repetidos.size == 1) " arquivo repetido vai ser apagado. Fica o mais novo de cada nome."
+                    else " arquivos repetidos vão ser apagados. Fica o mais novo de cada nome."
+            )
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Apagar") { _, _ ->
+                repetidos.forEach { item ->
+                    item.uri?.let { uri ->
+                        runCatching { contentResolver.delete(Uri.parse(uri), null, null) }
+                    }
+                }
+                Historico.removerVarios(this, repetidos)
+                mostrarHistorico()
+                avisoBreve("Repetidos apagados: " + repetidos.size + ".")
+                abrirConfiguracoes()
+            }
+            .show().also { estilizarDialogo(it) }
+    }
+
     private fun saveToDownloads(
         sourceFile: File,
         audioOnly: Boolean,
-        mimeInformado: String? = null
+        mimeInformado: String? = null,
+        subpasta: String? = null
     ): String {
         val mimeType = mimeInformado ?: if (audioOnly) "audio/mpeg" else "video/mp4"
         val fileName = sourceFile.name
@@ -1960,7 +2216,36 @@ class MainActivity : Activity() {
         if (pastaUri != null) {
             val arvore = Uri.parse(pastaUri)
             val docId = DocumentsContract.getTreeDocumentId(arvore)
-            val pai = DocumentsContract.buildDocumentUriUsingTree(arvore, docId)
+            var pai = DocumentsContract.buildDocumentUriUsingTree(arvore, docId)
+            if (subpasta != null) {
+                pai = runCatching {
+                    val filhos = DocumentsContract.buildChildDocumentsUriUsingTree(arvore, docId)
+                    var achada: Uri? = null
+                    contentResolver.query(
+                        filhos,
+                        arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE
+                        ), null, null, null
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(1) == subpasta &&
+                                cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
+                            ) {
+                                achada = DocumentsContract.buildDocumentUriUsingTree(
+                                    arvore, cursor.getString(0)
+                                )
+                                break
+                            }
+                        }
+                    }
+                    achada ?: DocumentsContract.createDocument(
+                        contentResolver, pai,
+                        DocumentsContract.Document.MIME_TYPE_DIR, subpasta
+                    ) ?: pai
+                }.getOrDefault(pai)
+            }
             val novo = DocumentsContract.createDocument(
                 contentResolver, pai, mimeType, fileName
             ) ?: throw IllegalStateException("Falha ao criar arquivo na pasta escolhida.")
@@ -1968,14 +2253,14 @@ class MainActivity : Activity() {
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
             } ?: throw IllegalStateException("Falha ao gravar arquivo.")
             ultimaUriSalva = novo.toString()
-            return "Pasta escolhida/$fileName"
+            return "Pasta escolhida/" + (subpasta?.let { "$it/" } ?: "") + fileName
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Baixar")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Baixar" + (subpasta?.let { "/$it" } ?: ""))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = contentResolver
@@ -1993,12 +2278,12 @@ class MainActivity : Activity() {
                 throw e
             }
             ultimaUriSalva = uri.toString()
-            return "Downloads/Baixar/$fileName"
+            return "Downloads/Baixar/" + (subpasta?.let { "$it/" } ?: "") + fileName
         } else {
             @Suppress("DEPRECATION")
             val downloadsDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "Baixar"
+                if (subpasta != null) "Baixar/$subpasta" else "Baixar"
             ).apply { mkdirs() }
             val destFile = File(downloadsDir, fileName)
             sourceFile.copyTo(destFile, overwrite = true)
@@ -2015,7 +2300,7 @@ class MainActivity : Activity() {
                 link = rawUrl,
                 nomeArquivo = media.fileName,
                 dataMillis = System.currentTimeMillis(),
-                ondeSalvou = "Downloads/Baixar/" + media.fileName,
+                ondeSalvou = "Downloads/Baixar/" + subpastaDoSite(rawUrl) + "/" + media.fileName,
                 uri = null,
                 mimeType = media.mimeType
             )
@@ -2035,14 +2320,34 @@ class MainActivity : Activity() {
         btnVerTudo.visibility = if (itens.isNotEmpty()) View.VISIBLE else View.GONE
         btnVerTudo.text = if (historicoExpandido) "Ver menos" else "Ver tudo (" + todos.size + ")"
         if (itens.isEmpty()) {
-            historicoBox.addView(TextView(this).apply {
-                text = if (buscaHistorico.isEmpty()) "Nada baixado ainda. Cole um link acima e toque em Baixar; o que baixar aparece aqui, com a tela do vídeo ou da música." else "Nada no histórico com esse nome."
-                estilo(13.5f, APAGADO, 400)
+            // Estado vazio desenhado (2.5): icone, titulo e o caminho.
+            val vazio = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = superficie(20)
+                setPadding(dp(24), dp(28), dp(24), dp(28))
+            }
+            vazio.addView(iconeSolto(
+                if (buscaHistorico.isEmpty()) R.drawable.ic_download else R.drawable.ic_search,
+                APAGADO, 40, arredondado(ACENTO_FUNDO, 999)
+            ).apply { setPadding(dp(10), dp(10), dp(10), dp(10)) })
+            vazio.addView(TextView(this).apply {
+                text = if (buscaHistorico.isEmpty()) "Nada baixado ainda"
+                    else "Nada com esse nome"
+                estilo(16f, TEXTO, 700)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, 0)
+            })
+            vazio.addView(TextView(this).apply {
+                text = if (buscaHistorico.isEmpty())
+                    "Cole um link e toque em Baixar. O que baixar aparece aqui, com a tela do vídeo ou da música."
+                    else "Tente outro nome ou limpe a busca para ver tudo."
+                estilo(13f, APAGADO, 400)
                 setLineSpacing(0f, 1.35f)
                 gravity = Gravity.CENTER
-                background = superficie(20)
-                setPadding(dp(20), dp(24), dp(20), dp(24))
+                setPadding(0, dp(6), 0, 0)
             })
+            historicoBox.addView(vazio)
             return
         }
         val visiveis = if (historicoExpandido) itens else itens.take(5)
@@ -2071,11 +2376,21 @@ class MainActivity : Activity() {
         relogio.postDelayed(esconderAviso, 3500)
     }
 
-    private fun mostrarEstado(texto: String) {
+    private fun mostrarEstado(texto: String, erro: Boolean = false) {
         relogio.removeCallbacks(esconderAviso)
         if (cartaoEstado.visibility != View.VISIBLE) animarEntrada(cartaoEstado)
         cartaoEstado.visibility = View.VISIBLE
-        statusText.setCompoundDrawables(null, null, null, null)
+        // Estado de erro desenhado (2.5): icone de alerta no tema,
+        // sem cor fora do branco/preto nos temas puros.
+        if (erro) {
+            val alerta = resources.getDrawable(R.drawable.ic_alerta, theme).mutate()
+            alerta.setTint(VERMELHO); alerta.setBounds(0, 0, dp(20), dp(20))
+            statusText.setCompoundDrawables(alerta, null, null, null)
+            statusText.compoundDrawablePadding = dp(8)
+            progressBar.progress = 0
+        } else {
+            statusText.setCompoundDrawables(null, null, null, null)
+        }
         statusText.text = texto
     }
 
@@ -2192,6 +2507,8 @@ class MainActivity : Activity() {
     private fun abrirConfiguracoes() {
         val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
         val soWifi = prefs.getBoolean("so_wifi", false)
+        val agendarWifi = prefs.getBoolean("agendar_wifi", false)
+        val agendados = totalAgendados()
         val temPasta = prefs.getString("pasta_uri", null) != null
         val totalHistorico = Historico.listar(this).size
         val pagina = LinearLayout(this).apply {
@@ -2227,6 +2544,16 @@ class MainActivity : Activity() {
             abrirConfiguracoes()
         })
         pagina.addView(linhaOpcao(
+            R.drawable.ic_wifi, "Agendar para o Wi-Fi",
+            if (agendados > 0) "$agendados esperando o Wi-Fi voltar"
+                else "Sem Wi-Fi, guarda e baixa quando voltar",
+            if (agendarWifi) "Ligado" else "Desligado"
+        ) {
+            prefs.edit().putBoolean("agendar_wifi", !agendarWifi).apply()
+            abrirConfiguracoes()
+            verificarAgendados()
+        })
+        pagina.addView(linhaOpcao(
             R.drawable.ic_folder, "Pasta de destino",
             if (temPasta) "Escolhida por você" else "Downloads/Baixar"
         ) {
@@ -2252,9 +2579,17 @@ class MainActivity : Activity() {
             })
         }
         pagina.addView(linhaOpcao(
+            R.drawable.ic_trash, "Apagar repetidos",
+            "Mesmo nome mais de uma vez: fica o mais novo"
+        ) { apagarRepetidos() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_refresh, "Atualizar o app",
+            "Versão atual " + versaoAtual() + " · toca para procurar nova"
+        ) { verificarAtualizacaoApp(silencioso = false) })
+        pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "2.4"
+            versaoAtual()
         ) { })
         mostrarPagina("configuracoes", pagina)
     }
@@ -3134,18 +3469,73 @@ class MainActivity : Activity() {
             .show().also { estilizarDialogo(it) }
     }
 
+    private fun estaNoWifi(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        return caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
     private fun podeBaixarNaRede(): Boolean {
         val soWifi = getSharedPreferences("baixar", Context.MODE_PRIVATE)
             .getBoolean("so_wifi", false)
         if (!soWifi) return true
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val rede = cm.activeNetwork
-        val caps = rede?.let { cm.getNetworkCapabilities(it) }
-        val noWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val noWifi = estaNoWifi()
         if (!noWifi) {
-            mostrarEstado("Baixar só no Wi-Fi está ligado e você não está no Wi-Fi. Conecte ou desligue nas configurações (engrenagem).")
+            mostrarEstado("Baixar só no Wi-Fi está ligado e você não está no Wi-Fi. Conecte ou desligue nas configurações (engrenagem).", erro = true)
         }
         return noWifi
+    }
+
+    // Fila agendada para o Wi-Fi, guardada no aparelho.
+    private fun agendarLinks(urls: List<String>, audioOnly: Boolean) {
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        val atuais = runCatching {
+            JSONArray(prefs.getString("fila_agendada", "[]"))
+        }.getOrDefault(JSONArray())
+        urls.forEach { url ->
+            atuais.put(JSONObject().put("url", url).put("audio", audioOnly))
+        }
+        prefs.edit().putString("fila_agendada", atuais.toString()).apply()
+    }
+
+    private fun totalAgendados(): Int = runCatching {
+        JSONArray(
+            getSharedPreferences("baixar", Context.MODE_PRIVATE)
+                .getString("fila_agendada", "[]")
+        ).length()
+    }.getOrDefault(0)
+
+    private fun verificarAgendados() {
+        if (!estaNoWifi() || isDownloading) return
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        val bruto = prefs.getString("fila_agendada", null) ?: return
+        val lista = runCatching { JSONArray(bruto) }.getOrNull() ?: return
+        if (lista.length() == 0) return
+        prefs.edit().remove("fila_agendada").apply()
+        for (i in 0 until lista.length()) {
+            val item = lista.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (url.isNotBlank()) {
+                filaDownloads.addLast(url to item.optBoolean("audio"))
+            }
+        }
+        if (filaDownloads.isNotEmpty()) {
+            avisoBreve("Wi-Fi voltou: baixando o que estava agendado.")
+            processarFila()
+        }
+    }
+
+    private fun observarRede() {
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    runOnUiThread { verificarAgendados() }
+                }
+            }
+            redeCallback = callback
+            cm.registerDefaultNetworkCallback(callback)
+        }
     }
 
     private fun espacoLivreGb(): Double {
@@ -3186,6 +3576,156 @@ class MainActivity : Activity() {
                 .setAutoCancel(true)
                 .build()
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notificacao)
+        }
+    }
+
+
+    // ---------- Atualizar o app por dentro (2.5) ----------
+    // O build publica cada versao como release publica no GitHub.
+    // O app olha a ultima release, avisa, baixa o APK e abre a
+    // instalacao por cima (mesma assinatura). Vale da 2.5 em diante.
+    private fun versaoAtual(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName
+    }.getOrNull() ?: "?"
+
+    private fun versaoMaisNova(nova: String, atual: String): Boolean {
+        fun partes(v: String) = v.trim().removePrefix("v")
+            .split('.').map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        val a = partes(nova); val b = partes(atual)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    private fun verificarAtualizacaoApp(silencioso: Boolean) {
+        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+        if (silencioso) {
+            val ultima = prefs.getLong("app_checado_em", 0L)
+            if (System.currentTimeMillis() - ultima < 24 * 60 * 60 * 1000L) return
+        } else {
+            fecharPagina()
+            mostrarEstado("Procurando versão nova do app...")
+        }
+        scope.launch {
+            val achado = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conexao = URL(
+                        "https://api.github.com/repos/Cysarnujon/Baixar-/releases/latest"
+                    ).openConnection() as HttpURLConnection
+                    conexao.connectTimeout = 8000
+                    conexao.readTimeout = 8000
+                    conexao.setRequestProperty("Accept", "application/vnd.github+json")
+                    if (conexao.responseCode != 200) return@runCatching null
+                    val json = JSONObject(
+                        conexao.inputStream.bufferedReader().use { it.readText() }
+                    )
+                    val tag = json.optString("tag_name")
+                    val assets = json.optJSONArray("assets")
+                    var apk: String? = null
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(i) ?: continue
+                            if (asset.optString("name").endsWith(".apk", true)) {
+                                apk = asset.optString("browser_download_url")
+                                break
+                            }
+                        }
+                    }
+                    if (tag.isBlank() || apk.isNullOrBlank()) null else tag to apk!!
+                }.getOrNull()
+            }
+            prefs.edit().putLong("app_checado_em", System.currentTimeMillis()).apply()
+            if (achado == null) {
+                if (!silencioso) {
+                    mostrarEstado(
+                        "Não achei versão nova publicada. Você está na " +
+                            versaoAtual() + ".", erro = true
+                    )
+                }
+                return@launch
+            }
+            val (tag, urlApk) = achado
+            if (!versaoMaisNova(tag, versaoAtual())) {
+                if (!silencioso) avisoBreve("O app já está na versão mais nova (" + versaoAtual() + ").")
+                return@launch
+            }
+            if (silencioso && prefs.getString("app_avisado", "") == tag) return@launch
+            prefs.edit().putString("app_avisado", tag).apply()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Versão nova do Baixar")
+                .setMessage(
+                    "Saiu a " + tag.removePrefix("v") + " (você está na " +
+                        versaoAtual() + "). Baixar e instalar por cima?"
+                )
+                .setPositiveButton("Baixar e instalar") { _, _ -> baixarAtualizacao(urlApk) }
+                .setNegativeButton("Depois", null)
+                .show().also { estilizarDialogo(it) }
+        }
+    }
+
+    private fun baixarAtualizacao(urlApk: String) {
+        mostrarEstado("Baixando a versão nova do app...")
+        ServicoDownload.progresso(this, "Baixando a versão nova do app...", -1)
+        scope.launch {
+            try {
+                val arquivo = withContext(Dispatchers.IO) {
+                    val pasta = File(cacheDir, "atualizacao").apply { mkdirs() }
+                    val destino = File(pasta, "baixar-novo.apk")
+                    val conexao = URL(urlApk).openConnection() as HttpURLConnection
+                    conexao.connectTimeout = 15000
+                    conexao.readTimeout = 30000
+                    conexao.instanceFollowRedirects = true
+                    val total = conexao.contentLengthLong
+                    conexao.inputStream.use { entrada ->
+                        destino.outputStream().use { saida ->
+                            val buffer = ByteArray(64 * 1024)
+                            var lido = 0L
+                            while (true) {
+                                val n = entrada.read(buffer)
+                                if (n < 0) break
+                                saida.write(buffer, 0, n)
+                                lido += n
+                                if (total > 0) {
+                                    val pct = (lido * 100 / total).toInt()
+                                    if (pct != ultimaNotificacaoPct) {
+                                        ultimaNotificacaoPct = pct
+                                        runOnUiThread {
+                                            progressBar.setProgress(pct, true)
+                                            statusText.text =
+                                                "Baixando a versão nova: $pct%"
+                                        }
+                                        ServicoDownload.progresso(
+                                            this@MainActivity,
+                                            "Baixando a versão nova: $pct%", pct
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (destino.length() < 1_000_000) {
+                        throw IllegalStateException("APK baixado incompleto.")
+                    }
+                    destino
+                }
+                ServicoDownload.fim(this@MainActivity, "Versão nova baixada. Toque para instalar.")
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    this@MainActivity, "com.cysarnujon.baixar.fileprovider", arquivo
+                )
+                startActivity(Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                })
+                avisoBreve("Confirme a instalação por cima.")
+            } catch (e: Exception) {
+                ServicoDownload.fim(this@MainActivity, "Não foi possível baixar a atualização.")
+                mostrarEstado("Não foi possível baixar a atualização. Tente de novo mais tarde.", erro = true)
+            }
         }
     }
 
