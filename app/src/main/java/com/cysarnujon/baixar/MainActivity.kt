@@ -66,11 +66,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,7 +104,6 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var statusText: TextView
     private lateinit var btnRetry: Button
-    private lateinit var btnPausar: Button
     private lateinit var previaBox: LinearLayout
     private lateinit var previaImagem: ImageView
     private lateinit var previaTitulo: TextView
@@ -107,9 +111,6 @@ class MainActivity : Activity() {
     private var previaJob: Job? = null
     private var previaUrlAtual = ""
     private var processoAtualId: String? = null
-    private var pausandoDownload = false
-    private var pausadoUrl: String? = null
-    private var pausadoAudio = false
     private var ultimoProgresso = 0
     private lateinit var historicoBox: LinearLayout
     private lateinit var paginaBox: FrameLayout
@@ -578,11 +579,18 @@ class MainActivity : Activity() {
                 intArrayOf(FUNDO_TOPO, FUNDO, FUNDO)
             )
             isVerticalScrollBarEnabled = false
+            // Preenche a altura da tela para o conteudo poder ficar
+            // centralizado bem no meio (pedido dele na 2.1).
+            isFillViewport = true
         }
         val scroll = rolagem
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(28))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
 
         // Minimalismo (2.0): so o nome Baixar e a engrenagem, sem logo
@@ -610,8 +618,10 @@ class MainActivity : Activity() {
         cabecalho.addView(botaoTopo(R.drawable.ic_settings) { abrirConfiguracoes() })
         root.addView(cabecalho)
 
+        // Espaco flexivel acima: empurra a barra do link e os botoes
+        // para o meio da tela (o de baixo equilibra).
         root.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, dp(44))
+            layoutParams = LinearLayout.LayoutParams(1, 0, 0.9f)
         })
 
         // Campo do link + colar/limpar direto no fundo, sem o bloco
@@ -723,9 +733,11 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        btnBaixar = botao("Baixar", arredondado(AZUL, 16), 52, 15.5f).apply {
-            setTextColor(Color.WHITE)
-            elevation = dp(8).toFloat()
+        // BAIXAR padrao como os outros botoes, sem azul (2.1): todos
+        // da mesma cor, acompanhando o tema escolhido.
+        btnBaixar = botao("Baixar", superficie(16), 52, 15.5f).apply {
+            setTextColor(TEXTO)
+            elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
             setOnClickListener { alternarOpcoes() }
         }
@@ -745,15 +757,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)", arredondado(AZUL, 16), 48, 14f).apply {
-            setTextColor(Color.WHITE)
-            iconeNoBotao(this, R.drawable.ic_video, Color.WHITE)
+        btnMp4 = botao("MP4", superficie(16), 48, 14f).apply {
+            setTextColor(TEXTO)
+            iconeNoBotao(this, R.drawable.ic_video, TEXTO)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)", superficie(16), 48, 14f).apply {
+        btnMp3 = botao("MP3", superficie(16), 48, 14f).apply {
             setTextColor(TEXTO)
             iconeNoBotao(this, R.drawable.ic_headphones, TEXTO)
             layoutParams = LinearLayout.LayoutParams(
@@ -791,16 +803,8 @@ class MainActivity : Activity() {
         }
         cartaoEstado.addView(statusText)
         cartaoEstado.addView(progressBar)
-        btnPausar = botao("Pausar", superficie(14), 44, 13f).apply {
-            setTextColor(SUAVE)
-            iconeNoBotao(this, R.drawable.ic_pause, SUAVE, 18)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
-            ).apply { topMargin = dp(12) }
-            setOnClickListener { pausarOuContinuar() }
-        }
-        cartaoEstado.addView(btnPausar)
+        // Sem botao de pausar (pedido dele na 2.1): so o progresso
+        // com velocidade e tempo restante.
         root.addView(cartaoEstado)
 
         btnRetry = botao(
@@ -823,6 +827,9 @@ class MainActivity : Activity() {
             }
         }
         root.addView(btnRetry)
+        root.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1.1f)
+        })
 
         btnUpdate = botao("Atualizar motor (yt-dlp)", superficie(16), 52, 13.5f).apply {
             iconeNoBotao(this, R.drawable.ic_refresh, SUAVE, 19)
@@ -931,11 +938,11 @@ class MainActivity : Activity() {
             opcoesBox.layoutParams.height = LinearLayout.LayoutParams.WRAP_CONTENT
         }
         val baixar = resources.getDrawable(R.drawable.ic_download, theme).mutate()
-        baixar.setTint(Color.WHITE); baixar.setBounds(0, 0, dp(21), dp(21))
+        baixar.setTint(TEXTO); baixar.setBounds(0, 0, dp(21), dp(21))
         val seta = resources.getDrawable(
             if (abrir) R.drawable.ic_expand_less else R.drawable.ic_expand_more, theme
         ).mutate()
-        seta.setTint(Color.WHITE); seta.setBounds(0, 0, dp(21), dp(21))
+        seta.setTint(TEXTO); seta.setBounds(0, 0, dp(21), dp(21))
         btnBaixar.setCompoundDrawables(baixar, null, seta, null)
         btnBaixar.compoundDrawablePadding = dp(8)
     }
@@ -1107,6 +1114,78 @@ class MainActivity : Activity() {
         }
     }
 
+    // Previa rapida (2.1): a 2.0 buscava tudo pelo motor (yt-dlp
+    // --dump-json, com formatos completos) e demorava um monte.
+    // Agora a miniatura vem direto pelo ID do video e o titulo por
+    // uma busca leve (oEmbed), em paralelo e com timeout curto.
+    // A duracao, que so o motor sabe, entra depois em segundo plano
+    // sem travar a previa. Se tudo falhar, estado discreto, nunca
+    // fica travado em "buscando".
+    private fun extrairIdYoutube(url: String): String? {
+        val padroes = listOf(
+            Regex("[?&]v=([A-Za-z0-9_-]{11})"),
+            Regex("youtu\\.be/([A-Za-z0-9_-]{11})"),
+            Regex("/(?:shorts|live|embed|v)/([A-Za-z0-9_-]{11})")
+        )
+        return padroes.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
+    }
+
+    private fun baixarBitmap(url: String): Bitmap? = runCatching {
+        val conexao = URL(url).openConnection() as HttpURLConnection
+        conexao.connectTimeout = 6000
+        conexao.readTimeout = 6000
+        conexao.inputStream.use { BitmapFactory.decodeStream(it) }
+    }.getOrNull()
+
+    // Titulo, canal e miniatura sem ligar o motor: oEmbed publico do
+    // YouTube, resposta pequena e rapida.
+    private fun buscarTituloLeve(url: String): Triple<String, String, String?>? =
+        runCatching {
+            val endereco = "https://www.youtube.com/oembed?url=" +
+                URLEncoder.encode(url, "UTF-8") + "&format=json"
+            val conexao = URL(endereco).openConnection() as HttpURLConnection
+            conexao.connectTimeout = 6000
+            conexao.readTimeout = 6000
+            if (conexao.responseCode != 200) return@runCatching null
+            val json = JSONObject(
+                conexao.inputStream.bufferedReader().use { it.readText() }
+            )
+            val titulo = json.optString("title").takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            Triple(
+                titulo,
+                json.optString("author_name"),
+                json.optString("thumbnail_url").takeIf { it.isNotBlank() }
+            )
+        }.getOrNull()
+
+    // Informacao completa pelo motor, so como reserva (video que o
+    // oEmbed nao entrega) e para a duracao: com timeout de verdade,
+    // sem playlist e sem ficar tentando para sempre.
+    private suspend fun buscarInfoMotor(url: String) =
+        withTimeoutOrNull(25000) {
+            withTimeoutOrNull(10000) { engineInitJob?.join() }
+            if (!engineReady) {
+                null
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        YoutubeDL.getInstance().getInfo(
+                            YoutubeDLRequest(url).apply {
+                                addOption("--no-playlist")
+                                addOption("--socket-timeout", "10")
+                                addOption("--retries", "1")
+                                addOption(
+                                    "--extractor-args",
+                                    "youtube:player_client=android,ios"
+                                )
+                            }
+                        )
+                    }.getOrNull()
+                }
+            }
+        }
+
     private fun agendarPrevia(texto: String) {
         val url = Regex("https?://[^\\s<>\"']+").find(texto)?.value
             ?.trimEnd('.', ',', ';', ')', ']', '}', '>')
@@ -1120,37 +1199,80 @@ class MainActivity : Activity() {
         previaUrlAtual = url
         previaJob?.cancel()
         previaJob = scope.launch {
-            kotlinx.coroutines.delay(600)
+            kotlinx.coroutines.delay(350)
             if (url != previaUrlAtual || isDownloading) return@launch
             previaImagem.setImageDrawable(null)
             previaTitulo.text = "Buscando informações do link..."
             previaMeta.text = ""
             previaBox.visibility = View.VISIBLE
             try {
-                engineInitJob?.join()
-                val info = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().getInfo(url)
+                val id = extrairIdYoutube(url)
+                // Miniatura direto pelo ID e titulo leve ao mesmo tempo.
+                val miniatura = async(Dispatchers.IO) {
+                    id?.let { baixarBitmap("https://i.ytimg.com/vi/$it/mqdefault.jpg") }
                 }
+                val leve = async(Dispatchers.IO) { buscarTituloLeve(url) }
+                val bmp = miniatura.await()
                 if (url != previaUrlAtual) return@launch
-                previaTitulo.text = info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
-                val dur = info.duration.toLong()
-                previaMeta.text = if (dur > 0) formatarDuracao(dur) else ""
-                val thumb = info.thumbnail
-                if (!thumb.isNullOrBlank()) {
-                    val bmp = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val conexao = URL(thumb).openConnection() as HttpURLConnection
-                            conexao.connectTimeout = 8000
-                            conexao.readTimeout = 8000
-                            conexao.inputStream.use { BitmapFactory.decodeStream(it) }
-                        }.getOrNull()
+                if (bmp != null) previaImagem.setImageBitmap(bmp)
+                val tituloLeve = leve.await()
+                if (url != previaUrlAtual) return@launch
+                var canal = ""
+                if (tituloLeve != null) {
+                    previaTitulo.text = tituloLeve.first
+                    canal = tituloLeve.second
+                    previaMeta.text = canal
+                    if (bmp == null && tituloLeve.third != null) {
+                        val outra = withContext(Dispatchers.IO) {
+                            baixarBitmap(tituloLeve.third!!)
+                        }
+                        if (outra != null && url == previaUrlAtual) {
+                            previaImagem.setImageBitmap(outra)
+                        }
                     }
-                    if (bmp != null && url == previaUrlAtual) {
-                        previaImagem.setImageBitmap(bmp)
+                } else {
+                    // Reserva pelo motor, com timeout: se nem assim vier,
+                    // avisa de leve e libera, sem travar buscando.
+                    val info = buscarInfoMotor(url)
+                    if (url != previaUrlAtual) return@launch
+                    if (info == null) {
+                        previaTitulo.text = "Não consegui carregar a prévia."
+                        previaMeta.text = "Pode baixar mesmo assim."
+                        return@launch
+                    }
+                    previaTitulo.text =
+                        info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
+                    val dur = info.duration.toLong()
+                    previaMeta.text = if (dur > 0) formatarDuracao(dur) else ""
+                    if (bmp == null && !info.thumbnail.isNullOrBlank()) {
+                        val outra = withContext(Dispatchers.IO) {
+                            baixarBitmap(info.thumbnail!!)
+                        }
+                        if (outra != null && url == previaUrlAtual) {
+                            previaImagem.setImageBitmap(outra)
+                        }
+                    }
+                    return@launch
+                }
+                // Duracao em segundo plano: a previa ja esta na tela.
+                // Nao compete com download nem com a atualizacao do motor.
+                if (!isDownloading && engineUpdateJob?.isActive != true) {
+                    val info = buscarInfoMotor(url)
+                    if (url == previaUrlAtual && info != null) {
+                        val dur = info.duration.toLong()
+                        if (dur > 0) {
+                            previaMeta.text = formatarDuracao(dur) +
+                                if (canal.isNotBlank()) " · $canal" else ""
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (url == previaUrlAtual) previaBox.visibility = View.GONE
+                if (url == previaUrlAtual) {
+                    previaTitulo.text = "Não consegui carregar a prévia."
+                    previaMeta.text = "Pode baixar mesmo assim."
+                }
             }
         }
     }
@@ -1163,31 +1285,6 @@ class MainActivity : Activity() {
         else String.format(Locale.US, "%d:%02d", m, seg)
     }
 
-    private fun pausarOuContinuar() {
-        val pausado = pausadoUrl
-        if (pausado != null) {
-            pausadoUrl = null
-            btnPausar.text = "Pausar"
-            iconeNoBotao(btnPausar, R.drawable.ic_pause, SUAVE, 18)
-            filaDownloads.addFirst(pausado to pausadoAudio)
-            atualizarRotulosOpcoes()
-            if (isDownloading) {
-                btnPausar.visibility = View.GONE
-                mostrarEstado("Na fila para continuar de onde parou.")
-            } else {
-                processarFila()
-            }
-            return
-        }
-        val id = processoAtualId ?: return
-        if (!isDownloading) return
-        pausandoDownload = true
-        btnPausar.isEnabled = false
-        statusText.text = "Pausando..."
-        scope.launch(Dispatchers.IO) {
-            runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
-        }
-    }
 
     private fun pasteFromClipboard() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1213,8 +1310,16 @@ class MainActivity : Activity() {
                 val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
                 val ultima = prefs.getLong("motor_atualizado_em", 0L)
                 if (System.currentTimeMillis() - ultima > 24 * 60 * 60 * 1000L) {
-                    engineUpdateJob = scope.launch(Dispatchers.IO) {
-                        runCatching { YoutubeDL.getInstance().updateYoutubeDL(applicationContext) }
+                    engineUpdateJob = scope.launch {
+                        // Espera um pouco: atualizar o motor disputando
+                        // rede/CPU com a previa e o primeiro download
+                        // deixava tudo lento ao abrir.
+                        kotlinx.coroutines.delay(45000)
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                YoutubeDL.getInstance().updateYoutubeDL(applicationContext)
+                            }
+                        }
                             .onSuccess {
                                 prefs.edit()
                                     .putLong("motor_atualizado_em", System.currentTimeMillis())
@@ -1422,10 +1527,6 @@ class MainActivity : Activity() {
         ultimoAudioOnly = audioOnly
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
-        btnPausar.visibility = View.VISIBLE
-        btnPausar.isEnabled = true
-        btnPausar.text = "Pausar"
-        iconeNoBotao(btnPausar, R.drawable.ic_pause, SUAVE, 18)
         ultimoProgresso = 0
         progressBar.progress = 0
         mostrarEstado(
@@ -1509,22 +1610,6 @@ class MainActivity : Activity() {
                 atualizarRotulosOpcoes()
                 mostrarHistorico()
             } catch (e: Exception) {
-                if (pausandoDownload) {
-                    // Pausa pedida por ele: o .part fica e Continuar retoma
-                    // de onde parou (--continue). Nao e erro.
-                    pausandoDownload = false
-                    pausadoUrl = rawUrl
-                    pausadoAudio = audioOnly
-                    mostrarEstado(
-                        "Pausado em $ultimoProgresso%. Toque em Continuar para retomar de onde parou."
-                    )
-                    btnPausar.visibility = View.VISIBLE
-                    btnPausar.isEnabled = true
-                    btnPausar.text = "Continuar"
-                    iconeNoBotao(btnPausar, R.drawable.ic_play, SUAVE, 18)
-                    return@launch
-                }
-                btnPausar.visibility = View.GONE
                 mostrarEstado(mensagemErroCurta(e) + " O que já baixou fica guardado para continuar.")
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = View.VISIBLE
@@ -1532,7 +1617,6 @@ class MainActivity : Activity() {
                 filaDownloads.addFirst(rawUrl to audioOnly)
                 atualizarRotulosOpcoes()
             } finally {
-                if (sucesso) btnPausar.visibility = View.GONE
                 if (sucesso) workDir.deleteRecursively()
                 isDownloading = false
                 setControlsEnabled(true)
@@ -2685,12 +2769,16 @@ class MainActivity : Activity() {
     }
 
     private fun pintarChip(botao: Button, ativo: Boolean) {
+        // Todos os botoes da mesma cor no tema (2.1): o ativo se
+        // destaca pela borda e pelo texto, nao por outra cor de fundo.
         botao.background = tocavel(
-            if (ativo) gradiente(intArrayOf(AZUL, AZUL_CLARO), 16)
-            else gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE),
+            gradienteVertical(
+                intArrayOf(CARTAO_ALTO, CARTAO), 16,
+                if (ativo) TEXTO else BORDA_SUAVE
+            ),
             16
         )
-        botao.setTextColor(if (ativo) Color.WHITE else SUAVE)
+        botao.setTextColor(if (ativo) TEXTO else SUAVE)
     }
 
     private fun dialogoTrecho() {
