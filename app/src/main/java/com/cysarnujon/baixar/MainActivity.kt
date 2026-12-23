@@ -141,11 +141,50 @@ class MainActivity : Activity() {
     private var linkOferecido = ""
     private var redeCallback: ConnectivityManager.NetworkCallback? = null
     private var ultimaNotificacaoPct = -1
-    // 2.6: etapas do download na tela (preparando, baixando,
-    // convertendo, pronto) com carregamento visual girando.
+    // 2.7: etapas na ordem que o Fernando pediu na foto:
+    // preparando, convertendo, baixando, pronto. Nas etapas sem
+    // porcentagem do motor (preparando/convertendo) a porcentagem
+    // anda pelo tempo decorrido (estimada, ate 99%) e, se a linha
+    // do motor trouxer uma porcentagem de verdade, ela prevalece.
     private lateinit var carregamentoEtapa: ProgressBar
     private var rotulosEtapas: List<TextView> = emptyList()
     private var etapaAtual = -1
+    private var etapaBaseTexto = ""
+    private var etapaInicioMs = 0L
+    private var etapaPct = 0
+    private var etapaPctReal = 0
+    private val relogioEtapa = Handler(Looper.getMainLooper())
+    private val atualizarEtapaEstimada = object : Runnable {
+        override fun run() {
+            if (etapaAtual != 0 && etapaAtual != 1) return
+            val decorrido = (System.currentTimeMillis() - etapaInicioMs)
+                .coerceAtLeast(0L)
+            // Curva suave: anda rapido no comeco e desacelera perto
+            // do fim, sem nunca fingir 100% antes de terminar.
+            val tau = if (etapaAtual == 0) 8000.0 else 6000.0
+            val estimada = (99.0 * (1.0 - kotlin.math.exp(-decorrido / tau)))
+                .toInt().coerceIn(0, 99)
+            val pct = maxOf(estimada, etapaPctReal).coerceIn(0, 99)
+            if (pct != etapaPct || decorrido < 300L) {
+                etapaPct = pct
+                if (::progressBar.isInitialized) {
+                    progressBar.isIndeterminate = false
+                    progressBar.setProgress(pct, true)
+                }
+                if (::statusText.isInitialized && etapaBaseTexto.isNotEmpty()) {
+                    statusText.text = etapaBaseTexto + ": " + pct + "%"
+                }
+                if (pct != ultimaNotificacaoPct) {
+                    ultimaNotificacaoPct = pct
+                    ServicoDownload.progresso(
+                        this@MainActivity,
+                        etapaBaseTexto + ": " + pct + "%", pct
+                    )
+                }
+            }
+            relogioEtapa.postDelayed(this, 250)
+        }
+    }
 
     private var videoPlayer: MediaPlayer? = null
     private var caixaPlayerAtiva: FrameLayout? = null
@@ -908,7 +947,9 @@ class MainActivity : Activity() {
         }
         linhaStatus.addView(carregamentoEtapa)
         linhaStatus.addView(statusText)
-        // Etapas (2.6): preparando, baixando, convertendo, pronto.
+        // Etapas (2.7): preparando, convertendo, baixando, pronto,
+        // na ordem que o Fernando pediu. Uma linha so em cada selo,
+        // para "Convertendo" nao quebrar letra para baixo.
         val linhaEtapas = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -916,17 +957,21 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        rotulosEtapas = listOf("Preparando", "Baixando", "Convertendo", "Pronto")
+        rotulosEtapas = listOf("Preparando", "Convertendo", "Baixando", "Pronto")
             .map { nome ->
                 TextView(this).apply {
                     text = nome
-                    estilo(11f, APAGADO, 600)
+                    estilo(10f, APAGADO, 600)
                     gravity = Gravity.CENTER
+                    maxLines = 1
+                    setSingleLine(true)
+                    ellipsize = null
+                    includeFontPadding = false
                     background = arredondado(CARTAO, 999)
-                    setPadding(dp(2), dp(6), dp(2), dp(6))
+                    setPadding(dp(1), dp(6), dp(1), dp(6))
                     layoutParams = LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                    ).apply { marginStart = dp(3); marginEnd = dp(3) }
+                    ).apply { marginStart = dp(2); marginEnd = dp(2) }
                 }.also { linhaEtapas.addView(it) }
             }
         etapaAtual = -1
@@ -1779,7 +1824,7 @@ class MainActivity : Activity() {
             YoutubeDL.getInstance().execute(request, id) { progress, etaInSeconds, linha ->
                 runOnUiThread {
                     if (progress >= 0f) {
-                        mostrarEtapa(1)
+                        mostrarEtapa(2)
                         ultimoProgresso = progress.toInt().coerceIn(0, 100)
                         progressBar.isIndeterminate = false
                         progressBar.setProgress(ultimoProgresso, true)
@@ -1800,12 +1845,17 @@ class MainActivity : Activity() {
                             }
                         }
                     } else {
-                        // Convertendo (2.6): rodinha girando e barra
-                        // andando, para ver que esta processando.
-                        mostrarEtapa(2)
-                        progressBar.isIndeterminate = true
-                        statusText.text = "Convertendo..."
-                        ServicoDownload.progresso(this, "Convertendo...", -1)
+                        // Convertendo (2.7): rodinha girando e
+                        // porcentagem andando, igual ao baixando. Se a
+                        // linha do motor trouxer %, ela e aproveitada.
+                        val pctLinha = linha?.let {
+                            Regex("(\\d{1,3})\\s*%").find(it)
+                                ?.groupValues?.get(1)?.toIntOrNull()
+                        }
+                        if (pctLinha != null && pctLinha in 0..99) {
+                            etapaPctReal = maxOf(etapaPctReal, pctLinha)
+                        }
+                        mostrarEtapa(1, "Convertendo")
                     }
                 }
             }
@@ -2008,17 +2058,15 @@ class MainActivity : Activity() {
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
         ultimoProgresso = 0
-        progressBar.isIndeterminate = true
         progressBar.progress = 0
-        mostrarEtapa(0)
         val fonte = MediaSourceRegistry.nomeFonte(rawUrl)
-        mostrarEstado(
-            when {
-                fonte == "Spotify" -> "Lendo o Spotify..."
-                audioOnly -> "Preparando áudio MP3..."
-                else -> "Preparando vídeo MP4..."
-            } + if (filaDownloads.isNotEmpty()) " (" + filaDownloads.size + " na fila)" else ""
-        )
+        val textoPreparando = when {
+            fonte == "Spotify" -> "Lendo o Spotify"
+            audioOnly -> "Preparando áudio MP3"
+            else -> "Preparando vídeo MP4"
+        } + if (filaDownloads.isNotEmpty()) " (" + filaDownloads.size + " na fila)" else ""
+        mostrarEstado(textoPreparando + "...")
+        mostrarEtapa(0, textoPreparando, reiniciar = true)
 
         scope.launch {
             // Pasta estavel por link: se cair a internet, o .part fica e
@@ -2035,10 +2083,12 @@ class MainActivity : Activity() {
                     itens.forEachIndexed { indice, item ->
                         if (itens.size > 1) {
                             runOnUiThread {
-                                mostrarEtapa(0)
-                                progressBar.isIndeterminate = true
-                                statusText.text = "Preparando ${indice + 1} de ${itens.size}" +
-                                    (item.nomeSaida?.let { ": $it" } ?: "")
+                                mostrarEtapa(
+                                    0,
+                                    "Preparando ${indice + 1} de ${itens.size}" +
+                                        (item.nomeSaida?.let { ": $it" } ?: ""),
+                                    reiniciar = true
+                                )
                             }
                         }
                         try {
@@ -2195,13 +2245,12 @@ class MainActivity : Activity() {
 
         val subpasta = subpastaDoSite(rawUrl)
         mostrarEstado("Preparando download...")
-        mostrarEtapa(0)
-        progressBar.isIndeterminate = true
+        mostrarEtapa(0, "Preparando download", reiniciar = true)
         if (Aria2DownloadService.isSupported(this)) {
             try {
                 Aria2DownloadService.start(this, rawUrl, media, subpasta)
                 registrarDireto(rawUrl, media)
-                mostrarEtapa(1)
+                mostrarEtapa(2)
                 progressBar.isIndeterminate = true
                 statusText.text = "Baixando em segundo plano. O progresso aparece nas notificações."
                 return
@@ -2223,7 +2272,7 @@ class MainActivity : Activity() {
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
             registrarDireto(rawUrl, media)
-            mostrarEtapa(1)
+            mostrarEtapa(2)
             progressBar.isIndeterminate = true
             statusText.text = "Baixando em segundo plano. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + subpasta + "/" + media.fileName
         } catch (e: Exception) {
@@ -2444,19 +2493,22 @@ class MainActivity : Activity() {
         return String.format(Locale.US, "%02d:%02d", seg / 60, seg % 60)
     }
 
-    // Etapas do download (2.6): 0 preparando, 1 baixando,
-    // 2 convertendo, 3 pronto. A etapa atual acende, as passadas
-    // ficam marcadas e a rodinha gira enquanto trabalha.
-    private fun mostrarEtapa(etapa: Int) {
+    // Etapas do download (2.7), na ordem do Fernando:
+    // 0 preparando, 1 convertendo, 2 baixando, 3 pronto.
+    // So a etapa atual acende (o motor baixa antes de converter,
+    // entao marcar as anteriores como feitas mentiria na tela);
+    // no pronto, todas acendem. Preparando/convertendo mostram
+    // porcentagem andando pelo tempo (estimada ate 99%).
+    private fun mostrarEtapa(
+        etapa: Int, baseTexto: String? = null, reiniciar: Boolean = false
+    ) {
         if (!::carregamentoEtapa.isInitialized) return
+        val trocou = etapa != etapaAtual
         etapaAtual = etapa
+        if (baseTexto != null) etapaBaseTexto = baseTexto
         rotulosEtapas.forEachIndexed { i, rotulo ->
             when {
-                i < etapa -> {
-                    rotulo.setTextColor(AZUL_CLARO)
-                    rotulo.background = arredondado(ACENTO_FUNDO, 999)
-                }
-                i == etapa -> {
+                etapa == 3 || i == etapa -> {
                     rotulo.setTextColor(TEXTO)
                     rotulo.background = arredondado(CARTAO_ALTO, 999)
                 }
@@ -2468,7 +2520,26 @@ class MainActivity : Activity() {
         }
         carregamentoEtapa.visibility =
             if (etapa in 0..2) View.VISIBLE else View.GONE
-        if (etapa == 3) progressBar.isIndeterminate = false
+        if (etapa == 0 || etapa == 1) {
+            if (trocou || reiniciar) {
+                etapaInicioMs = System.currentTimeMillis()
+                etapaPct = -1
+                etapaPctReal = 0
+                ultimaNotificacaoPct = -1
+            }
+            relogioEtapa.removeCallbacks(atualizarEtapaEstimada)
+            relogioEtapa.post(atualizarEtapaEstimada)
+        } else {
+            relogioEtapa.removeCallbacks(atualizarEtapaEstimada)
+            if (etapa == 3 && ::progressBar.isInitialized) {
+                progressBar.isIndeterminate = false
+            }
+        }
+    }
+
+    private fun pararEtapaEstimada() {
+        relogioEtapa.removeCallbacks(atualizarEtapaEstimada)
+        if (etapaAtual == 0 || etapaAtual == 1) etapaAtual = -1
     }
 
     private fun formatarRestante(segundos: Long): String = when {
@@ -2479,6 +2550,7 @@ class MainActivity : Activity() {
 
     private fun avisoBreve(texto: String) {
         // Aviso breve: aparece e some sozinho, sem ficar fixo na tela.
+        pararEtapaEstimada()
         relogio.removeCallbacks(esconderAviso)
         cartaoEstado.visibility = View.VISIBLE
         animarEntrada(cartaoEstado)
@@ -2501,6 +2573,7 @@ class MainActivity : Activity() {
         // Estado de erro desenhado (2.5): icone de alerta no tema,
         // sem cor fora do branco/preto nos temas puros.
         if (erro) {
+            pararEtapaEstimada()
             val alerta = resources.getDrawable(R.drawable.ic_alerta, theme).mutate()
             alerta.setTint(VERMELHO); alerta.setBounds(0, 0, dp(20), dp(20))
             statusText.setCompoundDrawables(alerta, null, null, null)
@@ -4218,6 +4291,7 @@ class MainActivity : Activity() {
             return
         }
         mostrarEstado("Convertendo para " + formato.uppercase() + "...")
+        mostrarEtapa(1, "Convertendo para " + formato.uppercase(), reiniciar = true)
         scope.launch {
             try {
                 val caminho = withContext(Dispatchers.IO) {
