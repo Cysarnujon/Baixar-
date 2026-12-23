@@ -173,27 +173,30 @@ class MainActivity : Activity() {
         val fundo: Int, val fundoTopo: Int, val cartao: Int, val cartaoAlto: Int,
         val campo: Int, val borda: Int, val bordaSuave: Int, val texto: Int,
         val suave: Int, val apagado: Int, val acento: Int, val acentoClaro: Int,
-        val acentoFundo: Int, val claro: Boolean = false
+        val acentoFundo: Int, val claro: Boolean = false,
+        val monocromatico: Boolean = false
     )
 
     private fun paletaDoTema(tema: String): Paleta = when (tema) {
+        // Preto (2.3): so preto com detalhes brancos, nada de azul.
         "preto" -> Paleta(
             Color.parseColor("#000000"), Color.parseColor("#0A0A0A"),
-            Color.parseColor("#121212"), Color.parseColor("#1C1C1E"),
-            Color.parseColor("#0D0D0D"), Color.parseColor("#2C2C2E"),
-            Color.parseColor("#232325"), Color.parseColor("#F5F5F7"),
-            Color.parseColor("#D1D1D6"), Color.parseColor("#98989F"),
-            Color.parseColor("#0A84FF"), Color.parseColor("#5AC8FA"),
-            Color.parseColor("#1C2B3A")
-        )
-        "branco" -> Paleta(
-            Color.parseColor("#F2F4F8"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#121212"), Color.parseColor("#1C1C1C"),
+            Color.parseColor("#0D0D0D"), Color.parseColor("#2C2C2C"),
+            Color.parseColor("#232323"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#D4D4D4"), Color.parseColor("#9A9A9A"),
             Color.parseColor("#FFFFFF"), Color.parseColor("#FFFFFF"),
-            Color.parseColor("#EEF1F6"), Color.parseColor("#D7DEE8"),
-            Color.parseColor("#E3E9F2"), Color.parseColor("#0F172A"),
-            Color.parseColor("#334155"), Color.parseColor("#64748B"),
-            Color.parseColor("#2563EB"), Color.parseColor("#2563EB"),
-            Color.parseColor("#E3ECFD"), claro = true
+            Color.parseColor("#262626"), monocromatico = true
+        )
+        // Branco (2.3): so branco e preto, nada de azul.
+        "branco" -> Paleta(
+            Color.parseColor("#FFFFFF"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#FFFFFF"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#F2F2F2"), Color.parseColor("#D9D9D9"),
+            Color.parseColor("#E5E5E5"), Color.parseColor("#000000"),
+            Color.parseColor("#333333"), Color.parseColor("#737373"),
+            Color.parseColor("#000000"), Color.parseColor("#000000"),
+            Color.parseColor("#EBEBEB"), claro = true, monocromatico = true
         )
         "roxo" -> Paleta(
             Color.parseColor("#0D0716"), Color.parseColor("#1B0F33"),
@@ -257,9 +260,14 @@ class MainActivity : Activity() {
     private val AZUL get() = paleta.acento
     private val AZUL_CLARO get() = paleta.acentoClaro
     private val ACENTO_FUNDO get() = paleta.acentoFundo
-    private val VERDE = Color.parseColor("#10B981")
-    private val ROXO = Color.parseColor("#8B5CF6")
-    private val VERMELHO = Color.parseColor("#FB7185")
+    // Nos temas branco/preto nao entra cor nenhuma: o visto, a capa de
+    // audio e o apagar usam o proprio preto/branco do tema (2.3).
+    private val VERDE get() =
+        if (paleta.monocromatico) TEXTO else Color.parseColor("#10B981")
+    private val ROXO get() =
+        if (paleta.monocromatico) ACENTO_FUNDO else Color.parseColor("#8B5CF6")
+    private val VERMELHO get() =
+        if (paleta.monocromatico) TEXTO else Color.parseColor("#FB7185")
 
     private val temas = listOf(
         Triple("branco", "Branco", "Claro, fundo branco"),
@@ -493,6 +501,7 @@ class MainActivity : Activity() {
                     if (!manterCores) view.setTextColor(AZUL_CLARO)
                 }
                 is EditText -> {
+                    view.cursorDoTema()
                     view.typeface = fonte(400)
                     if (!manterCores) {
                         view.setTextColor(TEXTO)
@@ -514,6 +523,23 @@ class MainActivity : Activity() {
             }
         }
         dialogo.window?.decorView?.let { aplicar(it) }
+    }
+
+    // Cursor e selecao do campo acompanham o tema; sem isso o Android
+    // usa o azul do sistema mesmo no branco/preto (2.3).
+    private fun EditText.cursorDoTema() {
+        highlightColor = ACENTO_FUNDO
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val cursor = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                setColor(TEXTO)
+                setSize(dp(2), dp(20))
+            }
+            setTextCursorDrawable(cursor)
+            setTextSelectHandle(cursor)
+            setTextSelectHandleLeft(cursor)
+            setTextSelectHandleRight(cursor)
+        }
     }
 
     private fun TextView.estilo(tamanho: Float, cor: Int, peso: Int = 400, espacamento: Float = 0f) {
@@ -630,6 +656,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         urlInput = EditText(this).apply {
+            cursorDoTema()
             hint = "Cole um link do YouTube..."
             setHintTextColor(APAGADO)
             estilo(15f, TEXTO, 400)
@@ -852,6 +879,7 @@ class MainActivity : Activity() {
         }
 
         val campoBusca = EditText(this).apply {
+            cursorDoTema()
             hint = "Buscar no histórico pelo nome..."
             setHintTextColor(APAGADO)
             estilo(14f, TEXTO, 400)
@@ -1987,7 +2015,7 @@ class MainActivity : Activity() {
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "2.2"
+            "2.3"
         ) { })
         mostrarPagina("configuracoes", pagina)
     }
@@ -2187,7 +2215,10 @@ class MainActivity : Activity() {
         }
         val miniatura = FrameLayout(this).apply {
             background = if (ehVideo) arredondado(Color.BLACK, 14)
-                else gradiente(intArrayOf(ROXO, AZUL), 14)
+                else gradiente(
+                    if (paleta.monocromatico) intArrayOf(ACENTO_FUNDO, ACENTO_FUNDO)
+                    else intArrayOf(ROXO, AZUL), 14
+                )
             clipToOutline = true
             layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
         }
