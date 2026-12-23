@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -75,3 +78,18 @@ jobs:
         with:
           name: aria2-source-1.37.0
           path: /tmp/aria2-source/
+
+      - name: Publicar release para o app se atualizar por dentro
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "baixar-$VERSION.apk"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "baixar-$VERSION.apk" --clobber
+          else
+            gh release create "v$VERSION" "baixar-$VERSION.apk" \
+              --title "Baixar $VERSION" \
+              --notes "Versão $VERSION do Baixar. O app baixa e instala por cima pela opção Atualizar o app nas configurações."
+          fi
