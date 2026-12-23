@@ -229,7 +229,7 @@ class MainActivity : Activity() {
 
     private var temaAtual = "marinho"
     private var familiaAtual = "manrope"
-    private lateinit var paleta: Paleta
+    private var paleta: Paleta = paletaDoTema("marinho")
     private val FUNDO get() = paleta.fundo
     private val FUNDO_TOPO get() = paleta.fundoTopo
     private val CARTAO get() = paleta.cartao
@@ -269,14 +269,28 @@ class MainActivity : Activity() {
     )
 
     private fun carregarAparencia() {
-        val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
-        temaAtual = prefs.getString("tema", "marinho") ?: "marinho"
-        familiaAtual = prefs.getString("fonte", "manrope") ?: "manrope"
-        paleta = paletaDoTema(temaAtual)
+        // Nunca pode derrubar a abertura: preferencia invalida ou erro
+        // qualquer volta para o padrao (marinho + Manrope).
+        runCatching {
+            val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
+            val tema = prefs.getString("tema", "marinho") ?: "marinho"
+            val fonte = prefs.getString("fonte", "manrope") ?: "manrope"
+            temaAtual = if (temas.any { it.first == tema }) tema else "marinho"
+            familiaAtual = if (familias.any { it.first == fonte }) fonte else "manrope"
+            paleta = paletaDoTema(temaAtual)
+        }.onFailure {
+            temaAtual = "marinho"
+            familiaAtual = "manrope"
+            paleta = paletaDoTema("marinho")
+        }
     }
 
     // Barra de status, navegacao e fundo da janela acompanham o tema.
     private fun aplicarTemaNaJanela() {
+        runCatching { aplicarTemaNaJanelaInterno() }
+    }
+
+    private fun aplicarTemaNaJanelaInterno() {
         window.statusBarColor = FUNDO_TOPO
         window.navigationBarColor = FUNDO
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(FUNDO))
@@ -441,9 +455,13 @@ class MainActivity : Activity() {
 
     private fun fonteDe(familia: String, peso: Int): Typeface =
         fontesCache.getOrPut(familia + "_" + peso) {
-            androidx.core.content.res.ResourcesCompat.getFont(
-                this, recursoFonte(familia, peso)
-            ) ?: Typeface.DEFAULT
+            // Se o recurso da fonte faltar ou estiver invalido no APK,
+            // usa a fonte padrao em vez de fechar o app ao abrir.
+            runCatching {
+                androidx.core.content.res.ResourcesCompat.getFont(
+                    this, recursoFonte(familia, peso)
+                )
+            }.getOrNull() ?: Typeface.DEFAULT
         }
 
     private fun fonte(peso: Int): Typeface = fonteDe(familiaAtual, peso)
@@ -1136,8 +1154,10 @@ class MainActivity : Activity() {
     private fun setControlsEnabled(enabled: Boolean) {
         val ativo = enabled && !isDownloading
         btnBaixar.isEnabled = ativo
-        btnOpcoes.isEnabled = ativo
-        btnOpcoes.alpha = if (ativo) 1f else 0.55f
+        if (::btnOpcoes.isInitialized) {
+            btnOpcoes.isEnabled = ativo
+            btnOpcoes.alpha = if (ativo) 1f else 0.55f
+        }
         btnMp4.isEnabled = ativo
         btnMp3.isEnabled = ativo
         btnUpdate.isEnabled = ativo && engineReady

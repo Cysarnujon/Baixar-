@@ -15,7 +15,7 @@ android {
         applicationId = "com.cysarnujon.baixar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
+        versionCode = 11
         versionName = "1.9"
 
         ndk {
@@ -83,11 +83,14 @@ android {
         }
     }
 
+    // shrinkResources DESLIGADO (1.9.1): com as 8 fontes embutidas o app
+    // passou a fechar ao abrir no aparelho (recurso removido em runtime).
+    // O minify continua ligado; o tamanho extra e pequeno perto do motor.
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("baixar")
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -95,7 +98,7 @@ android {
         }
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
