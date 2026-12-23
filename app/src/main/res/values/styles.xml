@@ -1,13 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Baixar" parent="Theme.AppCompat.NoActionBar">
-        <item name="colorPrimary">#2F7CF6</item>
-        <item name="colorPrimaryDark">#000000</item>
-        <item name="colorAccent">#7C4DFF</item>
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#000000</item>
+        <item name="colorPrimary">#3B82F6</item>
+        <item name="colorPrimaryDark">#05080F</item>
+        <item name="colorAccent">#60A5FA</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">#05080F</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:statusBarColor">#0C1526</item>
+        <item name="android:navigationBarColor">#05080F</item>
+        <item name="android:alertDialogTheme">@style/Theme.Baixar.Dialog</item>
+    </style>
+    <style name="Theme.Baixar.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">@drawable/dialog_fundo</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#8FA1B8</item>
+        <item name="colorAccent">#60A5FA</item>
     </style>
 </resources>

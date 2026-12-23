@@ -15,6 +15,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaScannerConnection
@@ -141,16 +145,25 @@ class MainActivity : Activity() {
     }
     private val miniaturas = mutableMapOf<String, Bitmap>()
 
+    // Sistema de design 1.7 (nivel Play Store): tokens unicos de cor,
+    // espacamento em grade de 4/8dp, raios e elevacoes consistentes e
+    // uma so familia tipografica (sans-serif / Roboto) em pesos por nivel.
     companion object {
-        private val FUNDO = Color.BLACK
-        private val CARTAO = Color.parseColor("#121922")
-        private val CAMPO = Color.parseColor("#1A232F")
-        private val BORDA = Color.parseColor("#33445A")
-        private val TEXTO = Color.parseColor("#F2F6FC")
-        private val APAGADO = Color.parseColor("#8B98A8")
-        private val AZUL = Color.parseColor("#2F7CF6")
-        private val VERDE = Color.parseColor("#0E9F6E")
-        private val ROXO = Color.parseColor("#7C4DFF")
+        private val FUNDO = Color.parseColor("#05080F")
+        private val FUNDO_TOPO = Color.parseColor("#0C1526")
+        private val CARTAO = Color.parseColor("#111A2B")
+        private val CARTAO_ALTO = Color.parseColor("#18243A")
+        private val CAMPO = Color.parseColor("#0B1220")
+        private val BORDA = Color.parseColor("#263650")
+        private val BORDA_SUAVE = Color.parseColor("#1C2A42")
+        private val TEXTO = Color.parseColor("#F8FAFC")
+        private val SUAVE = Color.parseColor("#CBD5E1")
+        private val APAGADO = Color.parseColor("#8FA1B8")
+        private val AZUL = Color.parseColor("#3B82F6")
+        private val AZUL_CLARO = Color.parseColor("#60A5FA")
+        private val VERDE = Color.parseColor("#10B981")
+        private val ROXO = Color.parseColor("#8B5CF6")
+        private val VERMELHO = Color.parseColor("#FB7185")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -202,6 +215,52 @@ class MainActivity : Activity() {
             cornerRadius = dp(raio).toFloat()
         }
 
+    private fun gradienteVertical(cores: IntArray, raio: Int = 16, borda: Int? = null): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, cores).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(raio).toFloat()
+            if (borda != null) setStroke(dp(1), borda)
+        }
+
+    // Superficie em camadas: luz de cima, sombra embaixo, borda fina.
+    private fun superficie(raio: Int = 20): GradientDrawable =
+        gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), raio, BORDA_SUAVE)
+
+    // Estado de toque de verdade: ripple recortado no raio do componente.
+    private fun tocavel(fundo: GradientDrawable, raio: Int = 16): RippleDrawable {
+        val mascara = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.WHITE)
+            cornerRadius = dp(raio).toFloat()
+        }
+        return RippleDrawable(
+            ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), fundo, mascara
+        )
+    }
+
+    // Uma so tipografia no app inteiro: mesma familia, peso por hierarquia.
+    private fun fonte(peso: Int): Typeface = when {
+        peso >= 700 -> Typeface.create("sans-serif", Typeface.BOLD)
+        peso >= 500 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        else -> Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+
+    private fun TextView.estilo(tamanho: Float, cor: Int, peso: Int = 400, espacamento: Float = 0f) {
+        textSize = tamanho
+        setTextColor(cor)
+        typeface = fonte(peso)
+        letterSpacing = espacamento
+        includeFontPadding = false
+    }
+
+    private fun animarEntrada(view: View, atrasoMs: Long = 0) {
+        view.alpha = 0f
+        view.translationY = dp(14).toFloat()
+        view.animate().alpha(1f).translationY(0f)
+            .setStartDelay(atrasoMs).setDuration(320)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
     // Icone de verdade (vetor) ao lado do texto do botao. Nada de emoji.
     private fun iconeNoBotao(botao: Button, recurso: Int, cor: Int = TEXTO, tamanho: Int = 20) {
         val icone = resources.getDrawable(recurso, theme).mutate()
@@ -229,22 +288,29 @@ class MainActivity : Activity() {
         text = rotulo
         textSize = tamanhoTexto
         setTextColor(TEXTO)
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = fonte(700)
+        letterSpacing = 0.04f
         isAllCaps = true
-        background = fundo
+        background = tocavel(fundo, 16)
         stateListAnimator = null
-        setPadding(dp(8), 0, dp(8), 0)
+        setPadding(dp(12), 0, dp(12), 0)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(altura)
         )
     }
 
     private fun buildUi() {
-        rolagem = ScrollView(this).apply { setBackgroundColor(FUNDO) }
+        rolagem = ScrollView(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(FUNDO_TOPO, FUNDO, Color.BLACK)
+            )
+            isVerticalScrollBarEnabled = false
+        }
         val scroll = rolagem
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(20), dp(18), dp(28))
+            setPadding(dp(20), dp(16), dp(20), dp(32))
         }
 
         // Cabecalho no estilo da foto: icone em gradiente, nome, selo PRO.
@@ -255,11 +321,11 @@ class MainActivity : Activity() {
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_logo)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
         }
         val titulos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
         }
         val linhaNome = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -267,18 +333,14 @@ class MainActivity : Activity() {
         }
         linhaNome.addView(TextView(this).apply {
             text = "Baixar"
-            textSize = 27f
-            setTextColor(TEXTO)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            estilo(26f, TEXTO, 700, -0.01f)
         })
         linhaNome.addView(TextView(this).apply {
             text = "PRO"
-            textSize = 12f
-            setTextColor(Color.parseColor("#C4B5FD"))
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            estilo(10f, Color.parseColor("#DDD6FE"), 700, 0.12f)
             gravity = Gravity.CENTER
-            background = arredondado(Color.parseColor("#0B1220"), 7, ROXO)
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = gradiente(intArrayOf(Color.parseColor("#312E81"), Color.parseColor("#1E1B4B")), 999)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -288,8 +350,8 @@ class MainActivity : Activity() {
         titulos.addView(linhaNome)
         titulos.addView(TextView(this).apply {
             text = "YT-DLP Engine v2026.12"
-            textSize = 14f
-            setTextColor(APAGADO)
+            estilo(12.5f, APAGADO, 500, 0.02f)
+            setPadding(0, dp(3), 0, 0)
         })
         cabecalho.addView(logo)
         cabecalho.addView(titulos)
@@ -297,9 +359,9 @@ class MainActivity : Activity() {
             setImageResource(recurso)
             setColorFilter(Color.parseColor("#C9D4E3"))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            background = arredondado(CARTAO, 12, BORDA)
-            elevation = dp(3).toFloat()
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = tocavel(superficie(14), 14)
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) }
             setOnClickListener { acao() }
         }
@@ -310,27 +372,29 @@ class MainActivity : Activity() {
         root.addView(cabecalho)
 
         root.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, dp(20))
+            layoutParams = LinearLayout.LayoutParams(1, dp(24))
         })
 
         // Cartao do link: campo + colar/limpar.
         val cartaoLink = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = arredondado(CARTAO, 18, Color.parseColor("#2E3D52"))
-            elevation = dp(4).toFloat()
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = superficie(24)
+            elevation = dp(6).toFloat()
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         urlInput = EditText(this).apply {
             hint = "Cole um link do YouTube..."
             setHintTextColor(APAGADO)
-            setTextColor(TEXTO)
-            textSize = 16f
+            estilo(15f, TEXTO, 400)
+            setLineSpacing(0f, 1.25f)
             setSingleLine(false)
             maxLines = 3
-            minHeight = dp(58)
+            minHeight = dp(56)
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(46), dp(10), dp(46), dp(10))
-            background = arredondado(CAMPO, 12, BORDA)
+            setPadding(dp(48), dp(12), dp(48), dp(12))
+            background = gradienteVertical(
+                intArrayOf(Color.parseColor("#0A101D"), CAMPO), 16, BORDA
+            )
         }
         val caixaCampo = FrameLayout(this)
         caixaCampo.addView(urlInput)
@@ -353,18 +417,18 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        btnPaste = botao("Colar link", arredondado(Color.parseColor("#101B28"), 12, Color.parseColor("#2A4A66")), 50, 14f).apply {
+        btnPaste = botao("Colar link", gradienteVertical(intArrayOf(Color.parseColor("#16283F"), Color.parseColor("#101D30")), 14, Color.parseColor("#2A4A66")), 48, 13f).apply {
             setTextColor(Color.parseColor("#A9D1F5"))
             iconeNoBotao(this, R.drawable.ic_paste, Color.parseColor("#A9D1F5"), 19)
             elevation = dp(3).toFloat()
-            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) }
             setOnClickListener { pasteFromClipboard() }
         }
-        btnClear = botao("Limpar", arredondado(Color.parseColor("#1D1216"), 12, Color.parseColor("#5A2A33")), 50, 14f).apply {
+        btnClear = botao("Limpar", gradienteVertical(intArrayOf(Color.parseColor("#2A161C"), Color.parseColor("#1D1015")), 14, Color.parseColor("#5A2A33")), 48, 13f).apply {
             setTextColor(Color.parseColor("#F2A0A8"))
             iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 19)
             elevation = dp(3).toFloat()
-            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) }
             setOnClickListener { urlInput.setText("") }
         }
         actionRow.addView(btnPaste)
@@ -373,11 +437,11 @@ class MainActivity : Activity() {
         root.addView(cartaoLink)
 
         // Um botao so: abre a barra com as opcoes MP4/MP3 e recolhe.
-        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#1D6FF2"), Color.parseColor("#2F8CFF"))), 60, 17f).apply {
-            elevation = dp(5).toFloat()
+        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 58, 16f).apply {
+            elevation = dp(8).toFloat()
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
-            ).apply { topMargin = dp(18) }
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(58)
+            ).apply { topMargin = dp(16) }
             setOnClickListener { alternarOpcoes() }
         }
         root.addView(btnBaixar)
@@ -386,27 +450,29 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#1D6FF2"), Color.parseColor("#2F8CFF"))), 56, 15f).apply {
+        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 54, 14.5f).apply {
             iconeNoBotao(this, R.drawable.ic_video)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#0B9B6C"), Color.parseColor("#12C48B"))), 56, 15f).apply {
+        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981"))), 54, 14.5f).apply {
             iconeNoBotao(this, R.drawable.ic_headphones)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = true) }
         }
         opcoesBox.addView(btnMp4)
         opcoesBox.addView(btnMp3)
         fun botaoOpcao(rotulo: String, acao: () -> Unit): Button =
-            botao(rotulo, arredondado(CAMPO, 10, BORDA), 44, 12f).apply {
+            botao(rotulo, gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 999, BORDA_SUAVE), 40, 12f).apply {
                 isAllCaps = false
-                setTextColor(Color.parseColor("#C9D4E3"))
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+                typeface = fonte(500)
+                letterSpacing = 0f
+                setTextColor(SUAVE)
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
                 setOnClickListener { acao() }
             }
         val linhaOpcoes1 = LinearLayout(this).apply {
@@ -457,8 +523,9 @@ class MainActivity : Activity() {
         // Estado em cartao, como na foto.
         cartaoEstado = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = arredondado(CARTAO, 14, BORDA)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = superficie(18)
+            elevation = dp(3).toFloat()
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -466,8 +533,8 @@ class MainActivity : Activity() {
         }
         statusText = TextView(this).apply {
             text = "Inicializando motor de download..."
-            textSize = 15f
-            setTextColor(TEXTO)
+            estilo(14f, SUAVE, 500)
+            setLineSpacing(0f, 1.3f)
         }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -475,7 +542,7 @@ class MainActivity : Activity() {
             progressTintList = android.content.res.ColorStateList.valueOf(AZUL)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(BORDA)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(6)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(4)
             ).apply { topMargin = dp(10) }
         }
         cartaoEstado.addView(statusText)
@@ -502,11 +569,11 @@ class MainActivity : Activity() {
         }
         root.addView(btnRetry)
 
-        btnUpdate = botao("Atualizar motor (yt-dlp)", arredondado(CARTAO, 14, BORDA), 54, 14f).apply {
+        btnUpdate = botao("Atualizar motor (yt-dlp)", superficie(16), 52, 13.5f).apply {
             iconeNoBotao(this, R.drawable.ic_refresh, Color.parseColor("#C9D4E3"), 19)
             isEnabled = false
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
             ).apply { topMargin = dp(12) }
             setOnClickListener { updateEngine() }
         }
@@ -518,20 +585,18 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(26); bottomMargin = dp(12) }
+            ).apply { topMargin = dp(28); bottomMargin = dp(12) }
         }
         linhaHistorico.addView(TextView(this).apply {
             text = "Histórico"
-            textSize = 22f
-            setTextColor(TEXTO)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            estilo(20f, TEXTO, 700, -0.01f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         btnVerTudo = TextView(this).apply {
             text = "Ver tudo"
-            textSize = 15f
-            setTextColor(APAGADO)
-            setPadding(dp(8), dp(6), dp(2), dp(6))
+            estilo(13.5f, AZUL_CLARO, 500)
+            background = tocavel(arredondado(Color.TRANSPARENT, 999), 999)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             setOnClickListener {
                 historicoExpandido = !historicoExpandido
                 mostrarHistorico()
@@ -543,13 +608,14 @@ class MainActivity : Activity() {
         val campoBusca = EditText(this).apply {
             hint = "Buscar no histórico pelo nome..."
             setHintTextColor(APAGADO)
-            setTextColor(TEXTO)
-            textSize = 15f
+            estilo(14f, TEXTO, 400)
             setSingleLine(true)
-            setPadding(dp(46), dp(8), dp(14), dp(8))
-            background = arredondado(CAMPO, 12, BORDA)
+            setPadding(dp(48), dp(8), dp(16), dp(8))
+            background = gradienteVertical(
+                intArrayOf(Color.parseColor("#0A101D"), CAMPO), 999, BORDA_SUAVE
+            )
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { bottomMargin = dp(12) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -573,11 +639,49 @@ class MainActivity : Activity() {
         scroll.addView(root)
         setContentView(scroll)
         alternarOpcoes(false)
+        animarEntrada(cabecalho, 0)
+        animarEntrada(cartaoLink, 60)
+        animarEntrada(btnBaixar, 120)
     }
 
     private fun alternarOpcoes(abrir: Boolean = !opcoesAbertas) {
+        val mudou = abrir != opcoesAbertas
         opcoesAbertas = abrir
-        opcoesBox.visibility = if (abrir) View.VISIBLE else View.GONE
+        if (abrir) {
+            opcoesBox.visibility = View.VISIBLE
+            if (mudou) {
+                opcoesBox.alpha = 0f
+                opcoesBox.translationY = -dp(8).toFloat()
+                opcoesBox.animate().alpha(1f).translationY(0f)
+                    .setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+                val largura = (opcoesBox.parent as? View)?.width ?: 0
+                if (largura > 0) {
+                    opcoesBox.measure(
+                        View.MeasureSpec.makeMeasureSpec(largura, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    )
+                    val alturaFinal = opcoesBox.measuredHeight
+                    opcoesBox.layoutParams.height = 0
+                    ValueAnimator.ofInt(0, alturaFinal).apply {
+                        duration = 260
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener {
+                            opcoesBox.layoutParams.height = it.animatedValue as Int
+                            opcoesBox.requestLayout()
+                        }
+                        start()
+                    }
+                    opcoesBox.postDelayed({
+                        opcoesBox.layoutParams.height =
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        opcoesBox.requestLayout()
+                    }, 280)
+                }
+            }
+        } else {
+            opcoesBox.visibility = View.GONE
+            opcoesBox.layoutParams.height = LinearLayout.LayoutParams.WRAP_CONTENT
+        }
         val baixar = resources.getDrawable(R.drawable.ic_download, theme).mutate()
         baixar.setTint(TEXTO); baixar.setBounds(0, 0, dp(21), dp(21))
         val seta = resources.getDrawable(
@@ -777,7 +881,7 @@ class MainActivity : Activity() {
         YoutubeDL.getInstance().execute(request, null) { progress, etaInSeconds, _ ->
             runOnUiThread {
                 if (progress >= 0f) {
-                    progressBar.progress = progress.toInt().coerceIn(0, 100)
+                    progressBar.setProgress(progress.toInt().coerceIn(0, 100), true)
                     statusText.text = "Baixando: ${progress.toInt()}% (restante: ${etaInSeconds}s)"
                 } else {
                     statusText.text = "Processando / convertendo..."
@@ -1107,15 +1211,20 @@ class MainActivity : Activity() {
         if (itens.isEmpty()) {
             historicoBox.addView(TextView(this).apply {
                 text = if (buscaHistorico.isEmpty()) "Nada baixado ainda. Cole um link acima e toque em Baixar; o que baixar aparece aqui, com a tela do vídeo ou da música." else "Nada no histórico com esse nome."
-                textSize = 14f
-                setTextColor(APAGADO)
-                background = arredondado(CARTAO, 16, BORDA)
-                setPadding(dp(14), dp(14), dp(14), dp(14))
+                estilo(13.5f, APAGADO, 400)
+                setLineSpacing(0f, 1.35f)
+                gravity = Gravity.CENTER
+                background = superficie(20)
+                setPadding(dp(20), dp(24), dp(20), dp(24))
             })
             return
         }
         val visiveis = if (historicoExpandido) itens else itens.take(5)
-        visiveis.forEach { historicoBox.addView(cartaoHistorico(it)) }
+        visiveis.forEachIndexed { indice, item ->
+            val cartao = cartaoHistorico(item)
+            historicoBox.addView(cartao)
+            animarEntrada(cartao, (indice * 45).toLong())
+        }
     }
 
     private fun formatarTempo(ms: Int): String {
@@ -1127,6 +1236,7 @@ class MainActivity : Activity() {
         // Aviso breve: aparece e some sozinho, sem ficar fixo na tela.
         relogio.removeCallbacks(esconderAviso)
         cartaoEstado.visibility = View.VISIBLE
+        animarEntrada(cartaoEstado)
         statusText.text = texto
         val visto = resources.getDrawable(R.drawable.ic_check, theme).mutate()
         visto.setTint(VERDE); visto.setBounds(0, 0, dp(20), dp(20))
@@ -1137,6 +1247,7 @@ class MainActivity : Activity() {
 
     private fun mostrarEstado(texto: String) {
         relogio.removeCallbacks(esconderAviso)
+        if (cartaoEstado.visibility != View.VISIBLE) animarEntrada(cartaoEstado)
         cartaoEstado.visibility = View.VISIBLE
         statusText.setCompoundDrawables(null, null, null, null)
         statusText.text = texto
@@ -1153,7 +1264,7 @@ class MainActivity : Activity() {
             "Pasta de destino: " + if (temPasta) "escolhida por você" else "Downloads/Baixar",
             if (temPasta) "Voltar para Downloads/Baixar" else "Escolher pasta de destino",
             "Espaço livre no celular: " + String.format(Locale.US, "%.1f GB", livreGb),
-            "Versão 1.6"
+            "Versão 1.7"
         )
         AlertDialog.Builder(this)
             .setTitle("Configurações")
@@ -1191,39 +1302,39 @@ class MainActivity : Activity() {
 
     private fun cartaoHistorico(item: ItemHistorico): LinearLayout {
         val ehVideo = item.mimeType.startsWith("video")
+        // Cartao compacto 1.7: uma linha so (miniatura + titulo/meta +
+        // tres pontinhos). Sem a fileira de 4 botoes que ocupava a largura.
         val cartao = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = arredondado(CARTAO, 18, Color.parseColor("#2E3D52"))
-            elevation = dp(4).toFloat()
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = superficie(20)
+            elevation = dp(3).toFloat()
+            setPadding(dp(12), dp(12), dp(8), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
+            ).apply { bottomMargin = dp(10) }
         }
 
         // Player do item: abre aqui dentro do cartao ao tocar na miniatura.
-        // TextureView (nao VideoView/SurfaceView): dentro do ScrollView a
-        // superficie do VideoView ficava preta e o MediaController flutuante
-        // se mexia ao rolar. Controles sao filhos desta caixa: fixos no video.
         val caixaPlayer = FrameLayout(this).apply {
-            background = arredondado(Color.BLACK, 12)
+            background = arredondado(Color.BLACK, 16)
+            clipToOutline = true
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(210)
-            ).apply { bottomMargin = dp(12) }
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(196)
+            ).apply { bottomMargin = dp(12); marginEnd = dp(4) }
         }
         cartao.addView(caixaPlayer)
 
-        // Linha da foto nova: miniatura pequena + titulo.
         val linhaTopo = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val miniatura = FrameLayout(this).apply {
-            background = if (ehVideo) arredondado(Color.BLACK, 10)
-                else gradiente(intArrayOf(ROXO, AZUL), 10)
-            layoutParams = LinearLayout.LayoutParams(dp(78), dp(78))
+            background = if (ehVideo) arredondado(Color.BLACK, 14)
+                else gradiente(intArrayOf(ROXO, AZUL), 14)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
         }
         val capa = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -1235,7 +1346,7 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.ic_music)
             setColorFilter(TEXTO)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(18), dp(18), dp(18), dp(18))
             visibility = if (ehVideo) View.GONE else View.VISIBLE
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -1245,15 +1356,14 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.ic_play)
             setColorFilter(TEXTO)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(9), dp(9), dp(9), dp(9))
-            background = arredondado(Color.parseColor("#B3000000"), 20)
-            layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = arredondado(Color.parseColor("#8C000000"), 999)
+            layoutParams = FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER)
         }
         val duracao = TextView(this).apply {
-            textSize = 10f
-            setTextColor(TEXTO)
-            background = arredondado(Color.parseColor("#B3000000"), 5)
-            setPadding(dp(4), dp(1), dp(4), dp(1))
+            estilo(9.5f, TEXTO, 500)
+            background = arredondado(Color.parseColor("#B3000000"), 6)
+            setPadding(dp(5), dp(2), dp(5), dp(2))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1265,94 +1375,130 @@ class MainActivity : Activity() {
         miniatura.addView(play)
         miniatura.addView(duracao)
         linhaTopo.addView(miniatura)
-        linhaTopo.addView(TextView(this).apply {
-            text = item.nomeArquivo
-            textSize = 16f
-            setTextColor(TEXTO)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            maxLines = 3
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(14), 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        linhaTopo.setOnClickListener { tocarItem(item, caixaPlayer, play) }
-        cartao.addView(linhaTopo)
 
-        // Data/caminho + tamanho do arquivo, como na foto.
+        val coluna = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(4), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        coluna.addView(TextView(this).apply {
+            text = item.nomeArquivo
+            estilo(14.5f, TEXTO, 500)
+            setLineSpacing(0f, 1.22f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
         val linhaMeta = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(12))
+            setPadding(0, dp(6), 0, 0)
         }
-        val formato = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+        val formatoData = SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale("pt", "BR"))
         linhaMeta.addView(TextView(this).apply {
-            text = formato.format(Date(item.dataMillis)) + " · " + item.ondeSalvou
-            textSize = 12f
-            setTextColor(APAGADO)
+            text = formatoData.format(Date(item.dataMillis))
+            estilo(11.5f, APAGADO, 400)
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val tamanho = TextView(this).apply {
-            textSize = 11f
-            setTextColor(APAGADO)
-            background = arredondado(CAMPO, 6, BORDA)
+            estilo(10.5f, SUAVE, 500)
+            background = arredondado(Color.parseColor("#1B2942"), 999)
             setPadding(dp(7), dp(2), dp(7), dp(2))
             visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
         }
         linhaMeta.addView(tamanho)
-        cartao.addView(linhaMeta)
-        carregarMiniatura(item, capa, simbolo, duracao, tamanho)
+        coluna.addView(linhaMeta)
+        linhaTopo.addView(coluna)
 
-        // Abrir / Compartilhar / Converter / Apagar: so icones, sem texto.
-        val linha = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun botaoIconeItem(
-            recurso: Int,
-            descricao: String,
-            fundo: GradientDrawable,
-            cor: Int,
-            acao: () -> Unit
-        ) = ImageView(this).apply {
-            setImageResource(recurso)
-            setColorFilter(cor)
-            contentDescription = descricao
+        // Tres pontinhos: abrir/compartilhar/converter/apagar moram aqui.
+        val mais = ImageView(this).apply {
+            setImageResource(R.drawable.ic_more)
+            setColorFilter(APAGADO)
+            contentDescription = "Opções"
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(13), dp(11), dp(13), dp(11))
-            background = fundo
-            elevation = dp(2).toFloat()
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
-            setOnClickListener { acao() }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = tocavel(arredondado(Color.TRANSPARENT, 999), 999)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            setOnClickListener { menuItemHistorico(item) }
         }
-        val abrir = botaoIconeItem(
-            R.drawable.ic_open, "Abrir", arredondado(CAMPO, 10, BORDA), TEXTO
-        ) { abrirItem(item) }
-        val compartilhar = botaoIconeItem(
-            R.drawable.ic_share, "Compartilhar", arredondado(CAMPO, 10, BORDA), TEXTO
-        ) { compartilharItem(item) }.apply {
-            (layoutParams as LinearLayout.LayoutParams).apply {
-                marginStart = dp(8); marginEnd = dp(8)
-            }
-        }
-        val converter = botaoIconeItem(
-            R.drawable.ic_convert, "Converter formato", arredondado(CAMPO, 10, BORDA),
-            Color.parseColor("#A9D1F5")
-        ) { dialogoConverter(item) }.apply {
-            (layoutParams as LinearLayout.LayoutParams).apply { marginEnd = dp(8) }
-        }
-        val apagar = botaoIconeItem(
-            R.drawable.ic_trash, "Apagar",
-            arredondado(Color.parseColor("#2A1518"), 10, Color.parseColor("#5A2730")),
-            Color.parseColor("#F27D8A")
-        ) {
-            Historico.remover(this, item)
-            mostrarHistorico()
-        }
-        linha.addView(abrir)
-        linha.addView(compartilhar)
-        linha.addView(converter)
-        linha.addView(apagar)
-        cartao.addView(linha)
+        linhaTopo.addView(mais)
+        miniatura.setOnClickListener { tocarItem(item, caixaPlayer, play) }
+        coluna.setOnClickListener { tocarItem(item, caixaPlayer, play) }
+        cartao.addView(linhaTopo)
+        carregarMiniatura(item, capa, simbolo, duracao, tamanho)
         return cartao
+    }
+
+    // Menu de opcoes do item (tres pontinhos): folha escura com icone + texto.
+    private fun menuItemHistorico(item: ItemHistorico) {
+        val caixa = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = superficie(24)
+            setPadding(dp(8), dp(16), dp(8), dp(8))
+        }
+        caixa.addView(TextView(this).apply {
+            text = item.nomeArquivo
+            estilo(14f, TEXTO, 500)
+            setLineSpacing(0f, 1.25f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(16), 0, dp(16), dp(12))
+        })
+        val dialogo = AlertDialog.Builder(this).setView(caixa).create()
+        fun opcao(recurso: Int, rotulo: String, cor: Int, acao: () -> Unit) {
+            val linha = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = tocavel(arredondado(Color.TRANSPARENT, 14), 14)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+                )
+                setOnClickListener { dialogo.dismiss(); acao() }
+            }
+            linha.addView(ImageView(this).apply {
+                setImageResource(recurso)
+                setColorFilter(cor)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                background = arredondado(Color.parseColor("#1B2942"), 999)
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            })
+            linha.addView(TextView(this).apply {
+                text = rotulo
+                estilo(15f, if (cor == VERMELHO) VERMELHO else TEXTO, 500)
+                setPadding(dp(14), 0, 0, 0)
+            })
+            caixa.addView(linha)
+        }
+        opcao(R.drawable.ic_open, "Abrir", SUAVE) { abrirItem(item) }
+        opcao(R.drawable.ic_share, "Compartilhar", SUAVE) { compartilharItem(item) }
+        opcao(R.drawable.ic_convert, "Converter formato", AZUL_CLARO) { dialogoConverter(item) }
+        opcao(R.drawable.ic_trash, "Apagar", VERMELHO) { confirmarApagar(item) }
+        dialogo.window?.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        )
+        dialogo.show()
+        caixa.alpha = 0f
+        caixa.translationY = dp(16).toFloat()
+        caixa.animate().alpha(1f).translationY(0f).setDuration(220)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    // Apagar nunca direto: confirma antes, pra nao apagar sem querer.
+    private fun confirmarApagar(item: ItemHistorico) {
+        AlertDialog.Builder(this)
+            .setTitle("Quer apagar mesmo?")
+            .setMessage("\"" + item.nomeArquivo + "\" vai sair do histórico.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Apagar") { _, _ ->
+                Historico.remover(this, item)
+                mostrarHistorico()
+                avisoBreve("Apagado do histórico.")
+            }
+            .show()
     }
 
     private fun quadroNaoPreto(bitmap: Bitmap): Boolean {
@@ -1527,6 +1673,7 @@ class MainActivity : Activity() {
             setColorFilter(TEXTO)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(11), dp(9), dp(11), dp(9))
+            background = tocavel(arredondado(Color.TRANSPARENT, 999), 999)
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(44))
             setOnClickListener { acao() }
         }
@@ -1541,8 +1688,7 @@ class MainActivity : Activity() {
         botaoPlayVideo = btnPlay
         tempoVideo = TextView(this).apply {
             text = "00:00 / 00:00"
-            textSize = 12f
-            setTextColor(TEXTO)
+            estilo(12f, TEXTO, 500)
             setPadding(dp(8), 0, 0, 0)
         }
         linhaControles.addView(controle(R.drawable.ic_prev) {
@@ -1563,8 +1709,8 @@ class MainActivity : Activity() {
         controles.addView(linhaControles)
         barraVideo = SeekBar(this).apply {
             max = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(ROXO)
-            thumbTintList = android.content.res.ColorStateList.valueOf(ROXO)
+            progressTintList = android.content.res.ColorStateList.valueOf(AZUL_CLARO)
+            thumbTintList = android.content.res.ColorStateList.valueOf(AZUL_CLARO)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(barra: SeekBar, progresso: Int, doUsuario: Boolean) {
                     if (doUsuario) videoPlayer?.seekTo(progresso)
@@ -1746,7 +1892,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- Opcoes da 1.6 ----------
+    // ---------- Opcoes (qualidade, fila, trecho...) ----------
 
     private fun atualizarRotulosOpcoes() {
         if (!::btnQualidade.isInitialized) return
@@ -1758,6 +1904,21 @@ class MainActivity : Activity() {
             else "Trecho " + trechoInicio.ifEmpty { "0" } + "-" + trechoFim.ifEmpty { "fim" }
         btnNome.text = if (nomePersonalizado.isEmpty()) "Renomear" else "Nome definido"
         btnFila.text = "Fila (" + filaDownloads.size + ")"
+        pintarChip(btnQualidade, qualidadeIdx != 0)
+        pintarChip(btnLegenda, baixarLegenda)
+        pintarChip(btnPlaylist, baixarPlaylist)
+        pintarChip(btnTrecho, trechoInicio.isNotEmpty() || trechoFim.isNotEmpty())
+        pintarChip(btnNome, nomePersonalizado.isNotEmpty())
+        pintarChip(btnFila, filaDownloads.isNotEmpty())
+    }
+
+    private fun pintarChip(botao: Button, ativo: Boolean) {
+        botao.background = tocavel(
+            if (ativo) gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9")), 999)
+            else gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 999, BORDA_SUAVE),
+            999
+        )
+        botao.setTextColor(if (ativo) TEXTO else SUAVE)
     }
 
     private fun dialogoTrecho() {
@@ -1767,11 +1928,15 @@ class MainActivity : Activity() {
         }
         val campoInicio = EditText(this).apply {
             hint = "Início (ex.: 0:30)"
+            estilo(15f, TEXTO, 400)
+            setHintTextColor(APAGADO)
             setText(trechoInicio)
             setSingleLine(true)
         }
         val campoFim = EditText(this).apply {
             hint = "Fim (ex.: 1:45)"
+            estilo(15f, TEXTO, 400)
+            setHintTextColor(APAGADO)
             setText(trechoFim)
             setSingleLine(true)
         }
@@ -1797,6 +1962,8 @@ class MainActivity : Activity() {
     private fun dialogoNome() {
         val campo = EditText(this).apply {
             hint = "Nome do arquivo (sem extensão)"
+            estilo(15f, TEXTO, 400)
+            setHintTextColor(APAGADO)
             setText(nomePersonalizado)
             setSingleLine(true)
             setPadding(dp(20), dp(12), dp(20), dp(12))
