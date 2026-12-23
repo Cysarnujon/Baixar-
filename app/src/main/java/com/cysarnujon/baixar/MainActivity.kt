@@ -141,6 +141,11 @@ class MainActivity : Activity() {
     private var linkOferecido = ""
     private var redeCallback: ConnectivityManager.NetworkCallback? = null
     private var ultimaNotificacaoPct = -1
+    // 2.6: etapas do download na tela (preparando, baixando,
+    // convertendo, pronto) com carregamento visual girando.
+    private lateinit var carregamentoEtapa: ProgressBar
+    private var rotulosEtapas: List<TextView> = emptyList()
+    private var etapaAtual = -1
 
     private var videoPlayer: MediaPlayer? = null
     private var caixaPlayerAtiva: FrameLayout? = null
@@ -357,6 +362,13 @@ class MainActivity : Activity() {
         buildUi()
         mostrarHistorico()
         handleShareIntent(intent)
+        // Tutorial (2.6): na primeira vez que abre depois de instalar
+        // mostra como usa; depois so pelo menu, se ele quiser rever.
+        if (!getSharedPreferences("baixar", Context.MODE_PRIVATE)
+                .getBoolean("tutorial_visto", false)
+        ) {
+            mostrarTutorial(0, primeiraVez = true)
+        }
         pedirPermissaoNotificacao()
         initEngine()
         observarRede()
@@ -876,7 +888,48 @@ class MainActivity : Activity() {
             text = "Inicializando motor de download..."
             estilo(14f, SUAVE, 500)
             setLineSpacing(0f, 1.3f)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
         }
+        // Carregamento visual (2.6): rodinha girando ao lado do texto
+        // enquanto prepara/converte, para ver que esta trabalhando.
+        carregamentoEtapa = ProgressBar(this).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            indeterminateTintList =
+                android.content.res.ColorStateList.valueOf(AZUL)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                .apply { marginEnd = dp(10) }
+        }
+        val linhaStatus = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        linhaStatus.addView(carregamentoEtapa)
+        linhaStatus.addView(statusText)
+        // Etapas (2.6): preparando, baixando, convertendo, pronto.
+        val linhaEtapas = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        rotulosEtapas = listOf("Preparando", "Baixando", "Convertendo", "Pronto")
+            .map { nome ->
+                TextView(this).apply {
+                    text = nome
+                    estilo(11f, APAGADO, 600)
+                    gravity = Gravity.CENTER
+                    background = arredondado(CARTAO, 999)
+                    setPadding(dp(2), dp(6), dp(2), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { marginStart = dp(3); marginEnd = dp(3) }
+                }.also { linhaEtapas.addView(it) }
+            }
+        etapaAtual = -1
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
@@ -886,7 +939,8 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(4)
             ).apply { topMargin = dp(10) }
         }
-        cartaoEstado.addView(statusText)
+        cartaoEstado.addView(linhaStatus)
+        cartaoEstado.addView(linhaEtapas)
         cartaoEstado.addView(progressBar)
         // Sem botao de pausar (pedido dele na 2.1): so o progresso
         // com velocidade e tempo restante.
@@ -1171,7 +1225,8 @@ class MainActivity : Activity() {
             folhaOpcoes != null -> fecharFolhaOpcoes()
             emTelaCheia -> alternarTelaCheia()
             paginaAtual == "historico" || paginaAtual == "fonte" ||
-                paginaAtual == "temas" -> abrirConfiguracoes()
+                paginaAtual == "temas" || paginaAtual == "funcoes" -> abrirConfiguracoes()
+            paginaAtual == "tutorial" -> concluirTutorial()
             paginaAtual != null -> fecharPagina()
             else -> super.onBackPressed()
         }
@@ -1690,6 +1745,9 @@ class MainActivity : Activity() {
             val alturas = listOf(0, 1080, 720, 480, 360)
             val altura = alturas[qualidadeIdx]
             if (audioOnly) {
+                // Pular a conversao quando der (2.6): se o site ja
+                // entrega MP3, baixa esse direto, sem converter.
+                addOption("-f", "ba[ext=mp3]/ba/b")
                 addOption("-x")
                 addOption("--audio-format", "mp3")
                 addOption("--audio-quality", "0")
@@ -1701,9 +1759,13 @@ class MainActivity : Activity() {
                 // Formato direto MP4 (avc1) + M4A: juntar e copia, sem
                 // converter o video de novo (era a demora de processar).
                 val limite = if (altura > 0) "[height<=$altura]" else ""
+                // Pular a conversao quando der (2.6): primeiro o
+                // arquivo unico MP4 ja com som (nao junta nada);
+                // depois video MP4 + audio M4A, que junta por copia.
                 addOption(
                     "-f",
-                    "bv*[ext=mp4][vcodec^=avc1]$limite+ba[ext=m4a]/" +
+                    "b[ext=mp4][vcodec^=avc1][acodec!=none]$limite/" +
+                        "bv*[ext=mp4][vcodec^=avc1]$limite+ba[ext=m4a]/" +
                         "bv*[ext=mp4]$limite+ba[ext=m4a]/b[ext=mp4]$limite/bv*$limite+ba/b"
                 )
                 addOption("--merge-output-format", "mp4")
@@ -1717,7 +1779,9 @@ class MainActivity : Activity() {
             YoutubeDL.getInstance().execute(request, id) { progress, etaInSeconds, linha ->
                 runOnUiThread {
                     if (progress >= 0f) {
+                        mostrarEtapa(1)
                         ultimoProgresso = progress.toInt().coerceIn(0, 100)
+                        progressBar.isIndeterminate = false
                         progressBar.setProgress(ultimoProgresso, true)
                         if (ultimoProgresso != ultimaNotificacaoPct) {
                             ultimaNotificacaoPct = ultimoProgresso
@@ -1731,11 +1795,17 @@ class MainActivity : Activity() {
                         statusText.text = buildString {
                             append("Baixando: $ultimoProgresso%")
                             if (velocidade != null) append(" · $velocidade")
-                            if (etaInSeconds > 0) append(" · restante ${etaInSeconds}s")
+                            if (etaInSeconds > 0) {
+                                append(" · faltam " + formatarRestante(etaInSeconds))
+                            }
                         }
                     } else {
-                        statusText.text = "Processando / convertendo..."
-                        ServicoDownload.progresso(this, "Processando / convertendo...", -1)
+                        // Convertendo (2.6): rodinha girando e barra
+                        // andando, para ver que esta processando.
+                        mostrarEtapa(2)
+                        progressBar.isIndeterminate = true
+                        statusText.text = "Convertendo..."
+                        ServicoDownload.progresso(this, "Convertendo...", -1)
                     }
                 }
             }
@@ -1938,7 +2008,9 @@ class MainActivity : Activity() {
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
         ultimoProgresso = 0
+        progressBar.isIndeterminate = true
         progressBar.progress = 0
+        mostrarEtapa(0)
         val fonte = MediaSourceRegistry.nomeFonte(rawUrl)
         mostrarEstado(
             when {
@@ -1963,7 +2035,9 @@ class MainActivity : Activity() {
                     itens.forEachIndexed { indice, item ->
                         if (itens.size > 1) {
                             runOnUiThread {
-                                statusText.text = "Baixando ${indice + 1} de ${itens.size}" +
+                                mostrarEtapa(0)
+                                progressBar.isIndeterminate = true
+                                statusText.text = "Preparando ${indice + 1} de ${itens.size}" +
                                     (item.nomeSaida?.let { ": $it" } ?: "")
                             }
                         }
@@ -2032,6 +2106,8 @@ class MainActivity : Activity() {
                 }
 
                 sucesso = true
+                mostrarEtapa(3)
+                progressBar.isIndeterminate = false
                 progressBar.progress = 100
                 val primeiro = salvos.first().first
                 avisoBreve(
@@ -2118,12 +2194,16 @@ class MainActivity : Activity() {
         }
 
         val subpasta = subpastaDoSite(rawUrl)
+        mostrarEstado("Preparando download...")
+        mostrarEtapa(0)
+        progressBar.isIndeterminate = true
         if (Aria2DownloadService.isSupported(this)) {
             try {
                 Aria2DownloadService.start(this, rawUrl, media, subpasta)
                 registrarDireto(rawUrl, media)
-                statusText.text = "Download enviado ao aria2c. Ele continuará em segundo plano e mostrará o progresso nas notificações."
-                progressBar.progress = 0
+                mostrarEtapa(1)
+                progressBar.isIndeterminate = true
+                statusText.text = "Baixando em segundo plano. O progresso aparece nas notificações."
                 return
             } catch (e: Exception) {
                 statusText.text = "Não foi possível iniciar o aria2c; tentando o DownloadManager: ${e.message}"
@@ -2143,8 +2223,9 @@ class MainActivity : Activity() {
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
             registrarDireto(rawUrl, media)
-            progressBar.progress = 0
-            statusText.text = "Download adicionado à fila do Android. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + subpasta + "/" + media.fileName + "\nID: " + downloadId
+            mostrarEtapa(1)
+            progressBar.isIndeterminate = true
+            statusText.text = "Baixando em segundo plano. Veja o andamento nas notificações.\nArquivo: Downloads/Baixar/" + subpasta + "/" + media.fileName
         } catch (e: Exception) {
             statusText.text = "Não foi possível iniciar o download: " + e.message
         }
@@ -2363,11 +2444,48 @@ class MainActivity : Activity() {
         return String.format(Locale.US, "%02d:%02d", seg / 60, seg % 60)
     }
 
+    // Etapas do download (2.6): 0 preparando, 1 baixando,
+    // 2 convertendo, 3 pronto. A etapa atual acende, as passadas
+    // ficam marcadas e a rodinha gira enquanto trabalha.
+    private fun mostrarEtapa(etapa: Int) {
+        if (!::carregamentoEtapa.isInitialized) return
+        etapaAtual = etapa
+        rotulosEtapas.forEachIndexed { i, rotulo ->
+            when {
+                i < etapa -> {
+                    rotulo.setTextColor(AZUL_CLARO)
+                    rotulo.background = arredondado(ACENTO_FUNDO, 999)
+                }
+                i == etapa -> {
+                    rotulo.setTextColor(TEXTO)
+                    rotulo.background = arredondado(CARTAO_ALTO, 999)
+                }
+                else -> {
+                    rotulo.setTextColor(APAGADO)
+                    rotulo.background = arredondado(CARTAO, 999)
+                }
+            }
+        }
+        carregamentoEtapa.visibility =
+            if (etapa in 0..2) View.VISIBLE else View.GONE
+        if (etapa == 3) progressBar.isIndeterminate = false
+    }
+
+    private fun formatarRestante(segundos: Long): String = when {
+        segundos < 60 -> "${segundos}s"
+        segundos < 3600 -> "${segundos / 60}min ${segundos % 60}s"
+        else -> "${segundos / 3600}h ${(segundos % 3600) / 60}min"
+    }
+
     private fun avisoBreve(texto: String) {
         // Aviso breve: aparece e some sozinho, sem ficar fixo na tela.
         relogio.removeCallbacks(esconderAviso)
         cartaoEstado.visibility = View.VISIBLE
         animarEntrada(cartaoEstado)
+        if (::carregamentoEtapa.isInitialized) {
+            carregamentoEtapa.visibility = View.GONE
+        }
+        if (::progressBar.isInitialized) progressBar.isIndeterminate = false
         statusText.text = texto
         val visto = resources.getDrawable(R.drawable.ic_check, theme).mutate()
         visto.setTint(VERDE); visto.setBounds(0, 0, dp(20), dp(20))
@@ -2387,6 +2505,10 @@ class MainActivity : Activity() {
             alerta.setTint(VERMELHO); alerta.setBounds(0, 0, dp(20), dp(20))
             statusText.setCompoundDrawables(alerta, null, null, null)
             statusText.compoundDrawablePadding = dp(8)
+            if (::carregamentoEtapa.isInitialized) {
+                carregamentoEtapa.visibility = View.GONE
+            }
+            progressBar.isIndeterminate = false
             progressBar.progress = 0
         } else {
             statusText.setCompoundDrawables(null, null, null, null)
@@ -2524,6 +2646,14 @@ class MainActivity : Activity() {
             if (totalHistorico == 1) "1 arquivo baixado" else "$totalHistorico arquivos baixados"
         ) { abrirHistorico() })
         pagina.addView(linhaOpcao(
+            R.drawable.ic_opcoes, "Funções do aplicativo",
+            "Tudo que o Baixar faz"
+        ) { abrirFuncoes() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_play, "Tutorial",
+            "Como usar o aplicativo, passo a passo"
+        ) { mostrarTutorial(0, primeiraVez = false) })
+        pagina.addView(linhaOpcao(
             R.drawable.ic_fonte, "Fonte",
             familias.firstOrNull { it.first == familiaAtual }?.second ?: "Manrope"
         ) { abrirSeletorFonte() })
@@ -2592,6 +2722,331 @@ class MainActivity : Activity() {
             versaoAtual()
         ) { })
         mostrarPagina("configuracoes", pagina)
+    }
+
+
+    // ---------- Tutorial da primeira vez (2.6) ----------
+
+    private data class PassoTutorial(
+        val icone: Int, val titulo: String, val texto: String
+    )
+
+    private val passosTutorial = listOf(
+        PassoTutorial(
+            R.drawable.ic_link, "Cole o link",
+            "Copie o link do vídeo, da música ou da foto e cole aqui " +
+                "no campo da tela inicial. Funciona com YouTube, " +
+                "Instagram, TikTok, Facebook, X, Spotify e muitos " +
+                "outros sites. Também dá para compartilhar o link de " +
+                "outro aplicativo direto para o Baixar."
+        ),
+        PassoTutorial(
+            R.drawable.ic_download, "Toque em BAIXAR",
+            "Toque no botão BAIXAR e escolha MP4 para vídeo ou MP3 " +
+                "para só o áudio. Antes de baixar, a prévia mostra a " +
+                "capa, o título e o tamanho de cada qualidade."
+        ),
+        PassoTutorial(
+            R.drawable.ic_opcoes, "Ajuste nas Opções",
+            "No botão Opções você escolhe a qualidade, baixa a " +
+                "playlist inteira, só um trecho, a legenda, muda o " +
+                "nome do arquivo e põe vários links na fila."
+        ),
+        PassoTutorial(
+            R.drawable.ic_refresh, "Acompanhe as etapas",
+            "O aplicativo mostra preparando, baixando, convertendo " +
+                "e pronto, com a velocidade e o tempo que falta. " +
+                "Pode minimizar: o download continua em segundo plano " +
+                "e a notificação avisa quando terminar."
+        ),
+        PassoTutorial(
+            R.drawable.ic_history, "Ache no Histórico",
+            "Os arquivos ficam em Downloads/Baixar, separados por " +
+                "site. Nas Configurações, o Histórico abre, " +
+                "compartilha, converte e apaga cada arquivo. Lá " +
+                "também ficam os temas, as fontes e todas as funções."
+        )
+    )
+
+    private fun concluirTutorial() {
+        getSharedPreferences("baixar", Context.MODE_PRIVATE).edit()
+            .putBoolean("tutorial_visto", true).apply()
+        fecharPagina()
+    }
+
+    private fun mostrarTutorial(passo: Int, primeiraVez: Boolean) {
+        val atual = passo.coerceIn(0, passosTutorial.lastIndex)
+        val item = passosTutorial[atual]
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(20), dp(24), dp(28))
+        }
+        pagina.addView(TextView(this).apply {
+            text = if (primeiraVez) "Bem-vindo ao Baixar" else "Tutorial"
+            estilo(26f, TEXTO, 800, -0.01f)
+            gravity = Gravity.CENTER
+        })
+        pagina.addView(TextView(this).apply {
+            text = "Passo ${atual + 1} de ${passosTutorial.size}"
+            estilo(13f, APAGADO, 500)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        pagina.addView(ImageView(this).apply {
+            setImageResource(item.icone)
+            setColorFilter(AZUL_CLARO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            background = arredondado(ACENTO_FUNDO, 999)
+            layoutParams = LinearLayout.LayoutParams(dp(120), dp(120))
+                .apply { topMargin = dp(36) }
+        })
+        pagina.addView(TextView(this).apply {
+            text = item.titulo
+            estilo(22f, TEXTO, 800)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(28), 0, 0)
+        })
+        pagina.addView(TextView(this).apply {
+            text = item.texto
+            estilo(15.5f, SUAVE, 400)
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.4f)
+            setPadding(0, dp(12), 0, 0)
+        })
+        // Bolinhas do passo.
+        val bolinhas = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(32) }
+        }
+        passosTutorial.indices.forEach { i ->
+            bolinhas.addView(View(this).apply {
+                background = arredondado(if (i == atual) AZUL else BORDA, 999)
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(if (i == atual) 22 else 8), dp(8)
+                ).apply { marginStart = dp(4); marginEnd = dp(4) }
+            })
+        }
+        pagina.addView(bolinhas)
+        val botoes = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(28) }
+        }
+        if (atual > 0) {
+            botoes.addView(botao("Voltar", superficie(16), 52, 15f).apply {
+                setTextColor(TEXTO)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, dp(52), 1f
+                ).apply { marginEnd = dp(10) }
+                setOnClickListener { mostrarTutorial(atual - 1, primeiraVez) }
+            })
+        } else if (primeiraVez) {
+            botoes.addView(botao("Pular", superficie(16), 52, 15f).apply {
+                setTextColor(TEXTO)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, dp(52), 1f
+                ).apply { marginEnd = dp(10) }
+                setOnClickListener { concluirTutorial() }
+            })
+        }
+        val ultimo = atual == passosTutorial.lastIndex
+        botoes.addView(botao(
+            if (ultimo) "Começar" else "Próximo",
+            superficie(16), 52, 15f
+        ).apply {
+            setTextColor(TEXTO)
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+            setOnClickListener {
+                if (ultimo) {
+                    if (primeiraVez) concluirTutorial()
+                    else abrirConfiguracoes()
+                } else {
+                    mostrarTutorial(atual + 1, primeiraVez)
+                }
+            }
+        })
+        pagina.addView(botoes)
+        mostrarPagina("tutorial", pagina)
+    }
+
+    // ---------- Funcoes do aplicativo (2.6) ----------
+
+    private fun tituloSecaoFuncoes(texto: String): TextView =
+        TextView(this).apply {
+            text = texto
+            estilo(13f, AZUL_CLARO, 700, 0.08f)
+            setPadding(dp(4), dp(18), 0, dp(8))
+        }
+
+    private fun linhaFuncao(
+        icone: Int, titulo: String, descricao: String,
+        acao: (() -> Unit)? = null
+    ): LinearLayout {
+        val linha = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = tocavel(superficie(18), 18)
+            elevation = dp(2).toFloat()
+            setPadding(dp(14), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            if (acao != null) setOnClickListener { acao() }
+        }
+        linha.addView(ImageView(this).apply {
+            setImageResource(icone)
+            setColorFilter(AZUL_CLARO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = arredondado(ACENTO_FUNDO, 14)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        })
+        val textos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        textos.addView(TextView(this).apply {
+            text = titulo
+            estilo(15.5f, TEXTO, 600)
+        })
+        textos.addView(TextView(this).apply {
+            text = descricao
+            estilo(12.5f, APAGADO, 400)
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, dp(2), 0, 0)
+        })
+        linha.addView(textos)
+        if (acao != null) {
+            linha.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_chevron)
+                setColorFilter(APAGADO)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                    .apply { gravity = Gravity.CENTER_VERTICAL }
+            })
+        }
+        return linha
+    }
+
+    private fun abrirFuncoes() {
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        pagina.addView(cabecalhoPagina("Funções do aplicativo") {
+            abrirConfiguracoes()
+        })
+        pagina.addView(tituloSecaoFuncoes("BAIXAR"))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_link, "Baixar de muitos sites",
+            "YouTube, Instagram, TikTok, Facebook, X, SoundCloud, " +
+                "Vimeo, Twitch, podcast, Reddit, Pinterest, " +
+                "Dailymotion, Bandcamp, Kwai, Threads e lives já " +
+                "encerradas, tudo pelo mesmo campo de link."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_music, "Link do Spotify",
+            "Cole o link da música, do álbum ou da playlist: o " +
+                "aplicativo lê o nome e o artista e baixa o áudio " +
+                "em MP3, com capa e nome certinhos."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_video, "MP4 ou MP3",
+            "MP4 baixa o vídeo; MP3 baixa só o áudio de qualquer " +
+                "vídeo. Foto, PDF, APK e outros arquivos diretos " +
+                "também baixam pelo link."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_search, "Prévia do link",
+            "Ao colar, mostra capa, título, duração e o tamanho " +
+                "de cada qualidade antes de baixar."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_opcoes, "Opções de download",
+            "Qualidade com tamanho, playlist inteira, só um " +
+                "trecho do vídeo, legenda em português ou inglês, " +
+                "nome do arquivo e fila com vários links."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_share, "Compartilhar para o Baixar",
+            "Em outro aplicativo, toque em compartilhar e escolha " +
+                "o Baixar: o link já vem preenchido. Link copiado " +
+                "também é reconhecido ao abrir o aplicativo."
+        ))
+        pagina.addView(tituloSecaoFuncoes("DURANTE O DOWNLOAD"))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_refresh, "Etapas e tempo que falta",
+            "Mostra preparando, baixando, convertendo e pronto, " +
+                "com carregamento visual, velocidade e tempo " +
+                "restante. Quando dá, baixa direto no formato " +
+                "certo e pula a conversão."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_download, "Segundo plano com notificação",
+            "Pode minimizar ou usar outro aplicativo: o download " +
+                "continua e a notificação mostra o progresso e " +
+                "avisa quando terminar."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_wifi, "Wi-Fi e internet que cai",
+            "Baixar só no Wi-Fi, agendar para baixar quando o " +
+                "Wi-Fi voltar e continuar de onde parou se a " +
+                "internet cair no meio."
+        ))
+        pagina.addView(tituloSecaoFuncoes("ARQUIVOS"))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_folder, "Pasta por site",
+            "Salva em Downloads/Baixar separado por site, como " +
+                "YouTube e Spotify, ou na pasta que você escolher " +
+                "nas Configurações."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_history, "Histórico com player",
+            "Busca pelo nome, assiste ao vídeo com tela cheia, " +
+                "ouve a música, abre, compartilha, converte o " +
+                "formato e apaga com confirmação."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_trash, "Apagar repetidos",
+            "Baixar de novo o mesmo link troca o arquivo antigo, " +
+                "e nas Configurações dá para limpar os duplicados."
+        ))
+        pagina.addView(tituloSecaoFuncoes("APARÊNCIA E AJUSTES"))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_tema, "Temas e fontes",
+            "Temas branco, preto, azul marinho, roxo, verde, " +
+                "vermelho e automático, e oito fontes para " +
+                "escolher nas Configurações."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_refresh, "Atualizações",
+            "O motor de download se atualiza sozinho dentro do " +
+                "aplicativo, e o próprio Baixar procura versão " +
+                "nova e instala por cima, sem desinstalar."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_storage, "Espaço livre e atalhos",
+            "Mostra o espaço livre do celular nas Configurações " +
+                "e tem atalhos na tela inicial: segure o ícone do " +
+                "Baixar para colar e baixar ou abrir o histórico."
+        ))
+        pagina.addView(linhaFuncao(
+            R.drawable.ic_play, "Tutorial",
+            "Passo a passo de como usar o aplicativo, igual ao " +
+                "da primeira vez que instala."
+        ) { mostrarTutorial(0, primeiraVez = false) })
+        mostrarPagina("funcoes", pagina)
     }
 
     // Escolher a fonte: cada opcao aparece escrita nela mesma.
