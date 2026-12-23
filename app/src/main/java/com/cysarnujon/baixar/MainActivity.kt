@@ -1269,8 +1269,9 @@ class MainActivity : Activity() {
         when {
             folhaOpcoes != null -> fecharFolhaOpcoes()
             emTelaCheia -> alternarTelaCheia()
-            paginaAtual == "historico" || paginaAtual == "fonte" ||
-                paginaAtual == "temas" || paginaAtual == "funcoes" -> abrirConfiguracoes()
+            paginaAtual == "fonte" || paginaAtual == "temas" -> abrirPersonalizacao()
+            paginaAtual == "historico" || paginaAtual == "personalizacao" ||
+                paginaAtual == "funcoes" -> abrirConfiguracoes()
             paginaAtual == "tutorial" -> concluirTutorial()
             paginaAtual != null -> fecharPagina()
             else -> super.onBackPressed()
@@ -1796,9 +1797,12 @@ class MainActivity : Activity() {
                 addOption("-x")
                 addOption("--audio-format", "mp3")
                 addOption("--audio-quality", "0")
-                // Capa e nome certinhos dentro do MP3 (2.5).
-                addOption("--embed-metadata")
-                addOption("--embed-thumbnail")
+                // Musica x audio de video (2.8): o motor entrega o
+                // info e a capa ao lado; quem embute e o app, depois
+                // de reconhecer se e musica (metadados + capa
+                // quadrada) ou so audio de video (so a capa).
+                addOption("--write-info-json")
+                addOption("--write-thumbnail")
                 addOption("--convert-thumbnails", "jpg")
             } else {
                 // Formato direto MP4 (avc1) + M4A: juntar e copia, sem
@@ -2119,6 +2123,7 @@ class MainActivity : Activity() {
                             ultimaFalha = e
                         }
                     }
+                    if (audioOnly) runCatching { embutirCapaEMetadados(workDir) }
                     val arquivos = workDir.listFiles()
                         ?.filter { it.isFile && it.length() > 0 && !it.name.endsWith(".part") }
                         .orEmpty()
@@ -2201,6 +2206,113 @@ class MainActivity : Activity() {
                 if (sucesso) aoTerminar()
             }
         }
+    }
+
+
+    // Musica reconhecida x audio de video comum (2.8). O info que o
+    // motor entrega diz se e musica: artista/faixa/album (musica
+    // licenciada, canal Topic, SoundCloud, Bandcamp, busca do
+    // Spotify). Musica: grava artista, titulo, album e capa
+    // quadrada certa no MP3. Audio de video comum: so a capa
+    // quadrada, sem metadado de musica nenhum. Se algo falhar aqui,
+    // o MP3 original fica como esta e o download nao cai.
+    private fun embutirCapaEMetadados(workDir: File) {
+        val ffmpeg = arquivoFfmpeg() ?: return
+        val mp3s = workDir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() == "mp3" }
+            .orEmpty()
+        for (mp3 in mp3s) {
+            runCatching {
+                val base = mp3.nameWithoutExtension
+                val info = File(workDir, base + ".info.json")
+                    .takeIf { it.isFile }
+                    ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+                val capa = listOf("jpg", "jpeg", "png", "webp")
+                    .map { File(workDir, base + "." + it) }
+                    .firstOrNull { it.isFile && it.length() > 0 }
+                fun campo(nome: String): String =
+                    info?.optString(nome)?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != "NA" && it != "null" }
+                        .orEmpty()
+                var artista = campo("artist").ifEmpty { campo("artists") }
+                var faixa = campo("track")
+                val album = campo("album")
+                val genero = campo("genre")
+                val ano = campo("release_year")
+                    .ifEmpty { campo("release_date").take(4) }
+                val categorias = info?.optJSONArray("categories")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }
+                }.orEmpty()
+                // Busca do Spotify: o nome ja vem "Artista - Musica"
+                // (com numero na frente em album/playlist).
+                if (artista.isEmpty() || faixa.isEmpty()) {
+                    val semNumero = base.replace(Regex("^\\d{2} - "), "")
+                    val partes = semNumero.split(" - ", limit = 2)
+                    val doSpotify = campo("extractor_key") == "Youtube" &&
+                        partes.size == 2 && artista.isEmpty() && faixa.isEmpty() &&
+                        categorias.any { it.equals("Music", true) }
+                    if (doSpotify) {
+                        artista = partes[0].trim()
+                        faixa = partes[1].trim()
+                    }
+                }
+                val ehMusica = (artista.isNotEmpty() && faixa.isNotEmpty()) ||
+                    album.isNotEmpty() ||
+                    (categorias.any { it.equals("Music", true) } &&
+                        (artista.isNotEmpty() || faixa.isNotEmpty()))
+                if (capa == null && !ehMusica) return@runCatching
+                val saida = File(workDir, base + ".tmp.mp3")
+                val args = mutableListOf(
+                    ffmpeg.absolutePath, "-y", "-i", mp3.absolutePath
+                )
+                if (capa != null) args.addAll(listOf("-i", capa.absolutePath))
+                args.addAll(listOf("-map", "0:a"))
+                if (capa != null) {
+                    args.addAll(
+                        listOf(
+                            "-map", "1:v",
+                            // Capa quadrada certa: corta o centro no
+                            // tamanho do menor lado, sem esticar.
+                            "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale='min(800,iw)':'min(800,ih)'",
+                            "-c:v", "mjpeg", "-q:v", "3",
+                            "-disposition:v", "attached_pic",
+                            "-metadata:s:v", "title=Album cover",
+                            "-metadata:s:v", "comment=Cover (front)"
+                        )
+                    )
+                }
+                args.addAll(listOf("-c:a", "copy", "-map_metadata", "-1",
+                    "-id3v2_version", "3"))
+                if (ehMusica) {
+                    if (faixa.isNotEmpty())
+                        args.addAll(listOf("-metadata", "title=" + faixa))
+                    if (artista.isNotEmpty())
+                        args.addAll(listOf("-metadata", "artist=" + artista))
+                    if (album.isNotEmpty())
+                        args.addAll(listOf("-metadata", "album=" + album))
+                    if (genero.isNotEmpty())
+                        args.addAll(listOf("-metadata", "genre=" + genero))
+                    if (ano.isNotEmpty())
+                        args.addAll(listOf("-metadata", "date=" + ano))
+                }
+                args.add(saida.absolutePath)
+                val processo = ProcessBuilder(args)
+                    .redirectErrorStream(true).start()
+                processo.inputStream.bufferedReader().readText()
+                if (processo.waitFor() == 0 && saida.isFile && saida.length() > 0) {
+                    mp3.delete()
+                    saida.renameTo(mp3)
+                } else {
+                    saida.delete()
+                }
+            }
+        }
+        // Info e capa soltos nao vao para Downloads: ja estao no MP3.
+        workDir.listFiles()?.filter {
+            it.name.endsWith(".info.json") ||
+                (it.extension.lowercase() in listOf("jpg", "jpeg", "png", "webp") &&
+                    mp3s.any { m -> m.nameWithoutExtension == it.nameWithoutExtension })
+        }?.forEach { it.delete() }
     }
 
     private fun mensagemErroCurta(e: Exception, fonte: String? = null): String {
@@ -2714,48 +2826,11 @@ class MainActivity : Activity() {
         pagina.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(1, dp(20))
         })
+        // Ordem por importancia (2.8): o que ele usa mais primeiro.
         pagina.addView(linhaOpcao(
             R.drawable.ic_history, "Histórico",
             if (totalHistorico == 1) "1 arquivo baixado" else "$totalHistorico arquivos baixados"
         ) { abrirHistorico() })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_opcoes, "Funções do aplicativo",
-            "Tudo que o Baixar faz"
-        ) { abrirFuncoes() })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_play, "Tutorial",
-            "Como usar o aplicativo, passo a passo"
-        ) { mostrarTutorial(0, primeiraVez = false) })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_fonte, "Fonte",
-            familias.firstOrNull { it.first == familiaAtual }?.second ?: "Manrope"
-        ) { abrirSeletorFonte() })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_tema, "Temas",
-            temas.firstOrNull { it.first == temaAtual }?.second ?: "Azul marinho"
-        ) { abrirSeletorTema() })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_refresh, "Atualizar motor",
-            "Baixa a versão mais nova do yt-dlp"
-        ) { fecharPagina(); updateEngine() })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_wifi, "Baixar só no Wi-Fi",
-            "Não usa os dados móveis para baixar",
-            if (soWifi) "Ligado" else "Desligado"
-        ) {
-            prefs.edit().putBoolean("so_wifi", !soWifi).apply()
-            abrirConfiguracoes()
-        })
-        pagina.addView(linhaOpcao(
-            R.drawable.ic_wifi, "Agendar para o Wi-Fi",
-            if (agendados > 0) "$agendados esperando o Wi-Fi voltar"
-                else "Sem Wi-Fi, guarda e baixa quando voltar",
-            if (agendarWifi) "Ligado" else "Desligado"
-        ) {
-            prefs.edit().putBoolean("agendar_wifi", !agendarWifi).apply()
-            abrirConfiguracoes()
-            verificarAgendados()
-        })
         pagina.addView(linhaOpcao(
             R.drawable.ic_folder, "Pasta de destino",
             if (temPasta) "Escolhida por você" else "Downloads/Baixar"
@@ -2782,18 +2857,52 @@ class MainActivity : Activity() {
             })
         }
         pagina.addView(linhaOpcao(
-            R.drawable.ic_trash, "Apagar repetidos",
-            "Mesmo nome mais de uma vez: fica o mais novo"
-        ) { apagarRepetidos() })
+            R.drawable.ic_tema, "Personalização",
+            "Fonte e temas do aplicativo"
+        ) { abrirPersonalizacao() })
         pagina.addView(linhaOpcao(
-            R.drawable.ic_refresh, "Atualizar o app",
-            "Versão atual " + versaoAtual() + " · toca para procurar nova"
-        ) { verificarAtualizacaoApp(silencioso = false) })
+            R.drawable.ic_wifi, "Baixar só no Wi-Fi",
+            "Não usa os dados móveis para baixar",
+            if (soWifi) "Ligado" else "Desligado"
+        ) {
+            prefs.edit().putBoolean("so_wifi", !soWifi).apply()
+            abrirConfiguracoes()
+        })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_wifi, "Agendar para o Wi-Fi",
+            if (agendados > 0) "$agendados esperando o Wi-Fi voltar"
+                else "Sem Wi-Fi, guarda e baixa quando voltar",
+            if (agendarWifi) "Ligado" else "Desligado"
+        ) {
+            prefs.edit().putBoolean("agendar_wifi", !agendarWifi).apply()
+            abrirConfiguracoes()
+            verificarAgendados()
+        })
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
             versaoAtual()
         ) { })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_play, "Tutorial",
+            "Como usar o aplicativo, passo a passo"
+        ) { mostrarTutorial(0, primeiraVez = false) })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_opcoes, "Funções do aplicativo",
+            "Tudo que o Baixar faz"
+        ) { abrirFuncoes() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_refresh, "Atualizar motor",
+            "Baixa a versão mais nova do yt-dlp"
+        ) { fecharPagina(); updateEngine() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_refresh, "Atualizar o app",
+            "Versão atual " + versaoAtual() + " · toca para procurar nova"
+        ) { verificarAtualizacaoApp(silencioso = false) })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_trash, "Apagar repetidos",
+            "Mesmo nome mais de uma vez: fica o mais novo"
+        ) { apagarRepetidos() })
         mostrarPagina("configuracoes", pagina)
     }
 
@@ -3100,7 +3209,7 @@ class MainActivity : Activity() {
             R.drawable.ic_tema, "Temas e fontes",
             "Temas branco, preto, azul marinho, roxo, verde, " +
                 "vermelho e automático, e oito fontes para " +
-                "escolher nas Configurações."
+                "escolher em Configurações, em Personalização."
         ))
         pagina.addView(linhaFuncao(
             R.drawable.ic_refresh, "Atualizações",
@@ -3123,12 +3232,34 @@ class MainActivity : Activity() {
     }
 
     // Escolher a fonte: cada opcao aparece escrita nela mesma.
+
+    // Fonte e Temas juntos (2.8), dentro de Personalizacao.
+    private fun abrirPersonalizacao() {
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        pagina.addView(cabecalhoPagina("Personalização") { abrirConfiguracoes() })
+        pagina.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, dp(20))
+        })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_fonte, "Fonte",
+            familias.firstOrNull { it.first == familiaAtual }?.second ?: "Manrope"
+        ) { abrirSeletorFonte() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_tema, "Temas",
+            temas.firstOrNull { it.first == temaAtual }?.second ?: "Azul marinho"
+        ) { abrirSeletorTema() })
+        mostrarPagina("personalizacao", pagina)
+    }
+
     private fun abrirSeletorFonte() {
         val pagina = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(28))
         }
-        pagina.addView(cabecalhoPagina("Fonte") { abrirConfiguracoes() })
+        pagina.addView(cabecalhoPagina("Fonte") { abrirPersonalizacao() })
         pagina.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(1, dp(20))
         })
@@ -3198,7 +3329,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(28))
         }
-        pagina.addView(cabecalhoPagina("Temas") { abrirConfiguracoes() })
+        pagina.addView(cabecalhoPagina("Temas") { abrirPersonalizacao() })
         pagina.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(1, dp(20))
         })
