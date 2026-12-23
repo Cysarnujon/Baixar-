@@ -1987,7 +1987,7 @@ class MainActivity : Activity() {
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "2.0"
+            "2.2"
         ) { })
         mostrarPagina("configuracoes", pagina)
     }
@@ -2509,6 +2509,14 @@ class MainActivity : Activity() {
             )
         }
         caixaPlayer.addView(textura)
+        caixaPlayer.addOnLayoutChangeListener { _, esquerda, topo, direita, baixo,
+                esquerdaAntiga, topoAntigo, direitaAntiga, baixoAntigo ->
+            val mudou = (direita - esquerda) != (direitaAntiga - esquerdaAntiga) ||
+                (baixo - topo) != (baixoAntigo - topoAntigo)
+            if (mudou && caixaPlayerAtiva === caixaPlayer) {
+                videoPlayer?.let { ajustarTextura(textura, it.videoWidth, it.videoHeight) }
+            }
+        }
 
         // Controles dentro da area do video: rolam junto, nao se mexem.
         val controles = LinearLayout(this).apply {
@@ -2618,22 +2626,35 @@ class MainActivity : Activity() {
     }
 
     private fun ajustarTextura(textura: TextureView, larguraVideo: Int, alturaVideo: Int) {
-        // Encaixa o video inteiro dentro da caixa, sem esticar.
+        // Video inteiro dentro da caixa, sem cortar nada e sem esticar:
+        // a propria textura ganha o tamanho encaixado na proporcao do
+        // video e fica centralizada (o resto e faixa preta). Antes era
+        // uma matriz de escala calculada uma vez; ao girar para tela
+        // cheia ela ficava com a medida velha e cortava a parte de baixo.
         if (larguraVideo <= 0 || alturaVideo <= 0) return
-        val larguraCaixa = textura.width.toFloat()
-        val alturaCaixa = textura.height.toFloat()
-        if (larguraCaixa <= 0f || alturaCaixa <= 0f) return
-        val escalaVideo = larguraVideo.toFloat() / alturaVideo
-        val escalaCaixa = larguraCaixa / alturaCaixa
-        val matriz = android.graphics.Matrix()
-        if (escalaVideo > escalaCaixa) {
-            val escalaY = escalaCaixa / escalaVideo
-            matriz.setScale(1f, escalaY, larguraCaixa / 2f, alturaCaixa / 2f)
-        } else {
-            val escalaX = escalaVideo / escalaCaixa
-            matriz.setScale(escalaX, 1f, larguraCaixa / 2f, alturaCaixa / 2f)
+        val pai = textura.parent as? View ?: return
+        val larguraCaixa = pai.width - pai.paddingLeft - pai.paddingRight
+        val alturaCaixa = pai.height - pai.paddingTop - pai.paddingBottom
+        if (larguraCaixa <= 0 || alturaCaixa <= 0) {
+            textura.post { ajustarTextura(textura, larguraVideo, alturaVideo) }
+            return
         }
-        textura.setTransform(matriz)
+        val escala = minOf(
+            larguraCaixa.toFloat() / larguraVideo,
+            alturaCaixa.toFloat() / alturaVideo
+        )
+        val novaLargura = (larguraVideo * escala).toInt().coerceAtLeast(1)
+        val novaAltura = (alturaVideo * escala).toInt().coerceAtLeast(1)
+        val params = textura.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (params.width != novaLargura || params.height != novaAltura ||
+            params.gravity != Gravity.CENTER
+        ) {
+            params.width = novaLargura
+            params.height = novaAltura
+            params.gravity = Gravity.CENTER
+            textura.layoutParams = params
+        }
+        textura.setTransform(android.graphics.Matrix())
     }
 
     private fun alternarTelaCheia() {
