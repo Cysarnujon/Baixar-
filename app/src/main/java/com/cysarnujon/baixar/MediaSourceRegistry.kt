@@ -4,7 +4,9 @@ import android.net.Uri
 
 enum class MediaKind {
     VIDEO,
-    AUDIO
+    AUDIO,
+    IMAGE,
+    FILE
 }
 
 data class DirectMediaDescriptor(
@@ -21,8 +23,10 @@ data class DirectMediaDescriptor(
  * flow. A source-specific adapter can be added here when its public share-link
  * format and permitted download endpoint are known.
  *
- * This initial implementation intentionally accepts direct media files only;
- * it does not inspect streaming pages, manifests, DRM, or protected players.
+ * 2.4: alem do YouTube e de arquivos diretos, o mesmo campo aceita links
+ * de outros sites (o motor yt-dlp reconhece cada um). O Spotify e tratado
+ * a parte no MainActivity: le nome/artista e baixa o audio do YouTube.
+ * Nada de DRM: site protegido ou que exige login devolve erro curto.
  */
 object MediaSourceRegistry {
 
@@ -35,6 +39,20 @@ object MediaSourceRegistry {
         "webm" to "video/webm",
         "mov" to "video/quicktime",
         "avi" to "video/x-msvideo"
+    )
+
+    private val imageTypes = mapOf(
+        "jpg" to "image/jpeg",
+        "jpeg" to "image/jpeg",
+        "png" to "image/png",
+        "webp" to "image/webp",
+        "gif" to "image/gif"
+    )
+
+    private val fileTypes = mapOf(
+        "pdf" to "application/pdf",
+        "apk" to "application/vnd.android.package-archive",
+        "zip" to "application/zip"
     )
 
     private val audioTypes = mapOf(
@@ -69,6 +87,48 @@ object MediaSourceRegistry {
             host.endsWith(".youtube-nocookie.com")
     }
 
+    private fun hostDe(value: String): String? =
+        runCatching { Uri.parse(value.trim()).host?.lowercase() }.getOrNull()
+
+    private fun hostEh(host: String, vararg dominios: String): Boolean =
+        dominios.any { host == it || host.endsWith(".$it") }
+
+    fun isSpotifyUrl(value: String): Boolean {
+        val host = hostDe(value) ?: return false
+        return hostEh(host, "open.spotify.com", "spotify.link")
+    }
+
+    // Nome do site para as mensagens e para decidir o tipo do download.
+    // Null = site nao listado; mesmo assim o motor tenta (podcast e
+    // outros sites que o yt-dlp conhece), com erro curto se nao der.
+    fun nomeFonte(value: String): String? {
+        val host = hostDe(value) ?: return null
+        return when {
+            isYouTubeUrl(value) -> "YouTube"
+            isSpotifyUrl(value) -> "Spotify"
+            hostEh(host, "instagram.com") -> "Instagram"
+            hostEh(host, "tiktok.com") -> "TikTok"
+            hostEh(host, "facebook.com", "fb.watch", "fb.com") -> "Facebook"
+            hostEh(host, "x.com", "twitter.com") -> "X"
+            hostEh(host, "soundcloud.com") -> "SoundCloud"
+            hostEh(host, "vimeo.com") -> "Vimeo"
+            hostEh(host, "twitch.tv") -> "Twitch"
+            hostEh(host, "reddit.com", "redd.it") -> "Reddit"
+            hostEh(host, "pinterest.com", "pin.it") ||
+                host.contains(".pinterest.") -> "Pinterest"
+            hostEh(host, "dailymotion.com", "dai.ly") -> "Dailymotion"
+            hostEh(host, "bandcamp.com") -> "Bandcamp"
+            hostEh(host, "kwai.com", "kw.ai") -> "Kwai"
+            hostEh(host, "threads.net", "threads.com") -> "Threads"
+            hostEh(host, "podcasts.apple.com") -> "Podcast"
+            else -> null
+        }
+    }
+
+    // Site so de audio: mesmo tocando em MP4, baixa MP3.
+    fun fonteSoAudio(value: String): Boolean =
+        nomeFonte(value) in setOf("Spotify", "SoundCloud", "Bandcamp", "Podcast")
+
     fun resolveDirectMedia(value: String): DirectMediaDescriptor? {
         val uri = runCatching { Uri.parse(value.trim()) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase()
@@ -89,6 +149,14 @@ object MediaSourceRegistry {
             audioTypes.containsKey(extension) -> {
                 kind = MediaKind.AUDIO
                 mime = audioTypes.getValue(extension)
+            }
+            imageTypes.containsKey(extension) -> {
+                kind = MediaKind.IMAGE
+                mime = imageTypes.getValue(extension)
+            }
+            fileTypes.containsKey(extension) -> {
+                kind = MediaKind.FILE
+                mime = fileTypes.getValue(extension)
             }
             else -> return null
         }

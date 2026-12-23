@@ -657,7 +657,7 @@ class MainActivity : Activity() {
         }
         urlInput = EditText(this).apply {
             cursorDoTema()
-            hint = "Cole um link do YouTube..."
+            hint = "Cole um link para baixar..."
             setHintTextColor(APAGADO)
             estilo(15f, TEXTO, 400)
             setLineSpacing(0f, 1.25f)
@@ -1168,8 +1168,15 @@ class MainActivity : Activity() {
     // Titulo, canal e miniatura sem ligar o motor: oEmbed publico do
     // YouTube, resposta pequena e rapida.
     private fun buscarTituloLeve(url: String): Triple<String, String, String?>? =
+        buscarOEmbed("https://www.youtube.com/oembed?url=", url)
+
+    // Previa leve do Spotify: titulo e capa pelo oEmbed publico.
+    private fun buscarPreviaSpotify(url: String): Triple<String, String, String?>? =
+        buscarOEmbed("https://open.spotify.com/oembed?url=", url)
+
+    private fun buscarOEmbed(base: String, url: String): Triple<String, String, String?>? =
         runCatching {
-            val endereco = "https://www.youtube.com/oembed?url=" +
+            val endereco = base +
                 URLEncoder.encode(url, "UTF-8") + "&format=json"
             val conexao = URL(endereco).openConnection() as HttpURLConnection
             conexao.connectTimeout = 6000
@@ -1203,10 +1210,12 @@ class MainActivity : Activity() {
                                 addOption("--no-playlist")
                                 addOption("--socket-timeout", "10")
                                 addOption("--retries", "1")
-                                addOption(
-                                    "--extractor-args",
-                                    "youtube:player_client=android,ios"
-                                )
+                                if (MediaSourceRegistry.isYouTubeUrl(url)) {
+                                    addOption(
+                                        "--extractor-args",
+                                        "youtube:player_client=android,ios"
+                                    )
+                                }
                             }
                         )
                     }.getOrNull()
@@ -1217,7 +1226,7 @@ class MainActivity : Activity() {
     private fun agendarPrevia(texto: String) {
         val url = Regex("https?://[^\\s<>\"']+").find(texto)?.value
             ?.trimEnd('.', ',', ';', ')', ']', '}', '>')
-        if (url.isNullOrEmpty() || !MediaSourceRegistry.isYouTubeUrl(url)) {
+        if (url.isNullOrEmpty()) {
             previaJob?.cancel()
             previaUrlAtual = ""
             if (::previaBox.isInitialized) previaBox.visibility = View.GONE
@@ -1234,63 +1243,68 @@ class MainActivity : Activity() {
             previaMeta.text = ""
             previaBox.visibility = View.VISIBLE
             try {
-                val id = extrairIdYoutube(url)
-                // Miniatura direto pelo ID e titulo leve ao mesmo tempo.
-                val miniatura = async(Dispatchers.IO) {
-                    id?.let { baixarBitmap("https://i.ytimg.com/vi/$it/mqdefault.jpg") }
-                }
-                val leve = async(Dispatchers.IO) { buscarTituloLeve(url) }
-                val bmp = miniatura.await()
-                if (url != previaUrlAtual) return@launch
-                if (bmp != null) previaImagem.setImageBitmap(bmp)
-                val tituloLeve = leve.await()
-                if (url != previaUrlAtual) return@launch
-                var canal = ""
-                if (tituloLeve != null) {
-                    previaTitulo.text = tituloLeve.first
-                    canal = tituloLeve.second
-                    previaMeta.text = canal
-                    if (bmp == null && tituloLeve.third != null) {
-                        val outra = withContext(Dispatchers.IO) {
-                            baixarBitmap(tituloLeve.third!!)
-                        }
-                        if (outra != null && url == previaUrlAtual) {
-                            previaImagem.setImageBitmap(outra)
+                when {
+                    MediaSourceRegistry.isYouTubeUrl(url) -> previaYoutube(url)
+                    MediaSourceRegistry.isSpotifyUrl(url) -> {
+                        val leve = withContext(Dispatchers.IO) { buscarPreviaSpotify(url) }
+                        if (url != previaUrlAtual) return@launch
+                        if (leve == null) {
+                            previaTitulo.text = "Link do Spotify."
+                            previaMeta.text = "Baixa o áudio em MP3."
+                        } else {
+                            previaTitulo.text = leve.first
+                            previaMeta.text = "Spotify · baixa o áudio em MP3"
+                            if (leve.third != null) {
+                                val bmp = withContext(Dispatchers.IO) {
+                                    baixarBitmap(leve.third!!)
+                                }
+                                if (bmp != null && url == previaUrlAtual) {
+                                    previaImagem.setImageBitmap(bmp)
+                                }
+                            }
                         }
                     }
-                } else {
-                    // Reserva pelo motor, com timeout: se nem assim vier,
-                    // avisa de leve e libera, sem travar buscando.
-                    val info = buscarInfoMotor(url)
-                    if (url != previaUrlAtual) return@launch
-                    if (info == null) {
-                        previaTitulo.text = "Não consegui carregar a prévia."
-                        previaMeta.text = "Pode baixar mesmo assim."
-                        return@launch
-                    }
-                    previaTitulo.text =
-                        info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
-                    val dur = info.duration.toLong()
-                    previaMeta.text = if (dur > 0) formatarDuracao(dur) else ""
-                    if (bmp == null && !info.thumbnail.isNullOrBlank()) {
-                        val outra = withContext(Dispatchers.IO) {
-                            baixarBitmap(info.thumbnail!!)
+                    else -> {
+                        val direto = MediaSourceRegistry.resolveDirectMedia(url)
+                        if (direto != null) {
+                            previaTitulo.text = direto.fileName
+                            previaMeta.text = when (direto.kind) {
+                                MediaKind.VIDEO -> "Arquivo de vídeo direto"
+                                MediaKind.AUDIO -> "Arquivo de áudio direto"
+                                MediaKind.IMAGE -> "Foto (arquivo direto)"
+                                MediaKind.FILE -> "Arquivo direto"
+                            }
+                            return@launch
                         }
-                        if (outra != null && url == previaUrlAtual) {
-                            previaImagem.setImageBitmap(outra)
+                        // Outro site: previa pelo motor quando der, com
+                        // timeout; se pedir login ou bloquear, avisa de
+                        // leve e libera, sem travar buscando.
+                        val fonte = MediaSourceRegistry.nomeFonte(url)
+                        val info = if (engineUpdateJob?.isActive == true) null
+                            else buscarInfoMotor(url)
+                        if (url != previaUrlAtual) return@launch
+                        if (info == null) {
+                            previaTitulo.text =
+                                if (fonte != null) "Link do $fonte."
+                                else "Link recebido."
+                            previaMeta.text = "Pode baixar mesmo assim."
+                            return@launch
                         }
-                    }
-                    return@launch
-                }
-                // Duracao em segundo plano: a previa ja esta na tela.
-                // Nao compete com download nem com a atualizacao do motor.
-                if (!isDownloading && engineUpdateJob?.isActive != true) {
-                    val info = buscarInfoMotor(url)
-                    if (url == previaUrlAtual && info != null) {
+                        previaTitulo.text =
+                            info.title?.takeIf { it.isNotBlank() }
+                                ?: if (fonte != null) "Link do $fonte" else "Link recebido"
                         val dur = info.duration.toLong()
-                        if (dur > 0) {
-                            previaMeta.text = formatarDuracao(dur) +
-                                if (canal.isNotBlank()) " · $canal" else ""
+                        previaMeta.text = listOfNotNull(
+                            fonte,
+                            if (dur > 0) formatarDuracao(dur) else null
+                        ).joinToString(" · ")
+                        if (!info.thumbnail.isNullOrBlank()) {
+                            val bmp = withContext(Dispatchers.IO) {
+                                baixarBitmap(info.thumbnail!!)
+                            }
+                            if (bmp != null && url == previaUrlAtual) {
+                                previaImagem.setImageBitmap(bmp)
+                            }
                         }
                     }
                 }
@@ -1300,6 +1314,69 @@ class MainActivity : Activity() {
                 if (url == previaUrlAtual) {
                     previaTitulo.text = "Não consegui carregar a prévia."
                     previaMeta.text = "Pode baixar mesmo assim."
+                }
+            }
+        }
+    }
+
+    private suspend fun previaYoutube(url: String) {
+        val id = extrairIdYoutube(url)
+        // Miniatura direto pelo ID e titulo leve ao mesmo tempo.
+        val miniatura = scope.async(Dispatchers.IO) {
+            id?.let { baixarBitmap("https://i.ytimg.com/vi/$it/mqdefault.jpg") }
+        }
+        val leve = scope.async(Dispatchers.IO) { buscarTituloLeve(url) }
+        val bmp = miniatura.await()
+        if (url != previaUrlAtual) return
+        if (bmp != null) previaImagem.setImageBitmap(bmp)
+        val tituloLeve = leve.await()
+        if (url != previaUrlAtual) return
+        var canal = ""
+        if (tituloLeve != null) {
+            previaTitulo.text = tituloLeve.first
+            canal = tituloLeve.second
+            previaMeta.text = canal
+            if (bmp == null && tituloLeve.third != null) {
+                val outra = withContext(Dispatchers.IO) {
+                    baixarBitmap(tituloLeve.third!!)
+                }
+                if (outra != null && url == previaUrlAtual) {
+                    previaImagem.setImageBitmap(outra)
+                }
+            }
+        } else {
+            // Reserva pelo motor, com timeout: se nem assim vier,
+            // avisa de leve e libera, sem travar buscando.
+            val info = buscarInfoMotor(url)
+            if (url != previaUrlAtual) return
+            if (info == null) {
+                previaTitulo.text = "Não consegui carregar a prévia."
+                previaMeta.text = "Pode baixar mesmo assim."
+                return
+            }
+            previaTitulo.text =
+                info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
+            val dur = info.duration.toLong()
+            previaMeta.text = if (dur > 0) formatarDuracao(dur) else ""
+            if (bmp == null && !info.thumbnail.isNullOrBlank()) {
+                val outra = withContext(Dispatchers.IO) {
+                    baixarBitmap(info.thumbnail!!)
+                }
+                if (outra != null && url == previaUrlAtual) {
+                    previaImagem.setImageBitmap(outra)
+                }
+            }
+            return
+        }
+        // Duracao em segundo plano: a previa ja esta na tela.
+        // Nao compete com download nem com a atualizacao do motor.
+        if (!isDownloading && engineUpdateJob?.isActive != true) {
+            val info = buscarInfoMotor(url)
+            if (url == previaUrlAtual && info != null) {
+                val dur = info.duration.toLong()
+                if (dur > 0) {
+                    previaMeta.text = formatarDuracao(dur) +
+                        if (canal.isNotBlank()) " · $canal" else ""
                 }
             }
         }
@@ -1398,7 +1475,13 @@ class MainActivity : Activity() {
         btnUpdate.alpha = if (ativo && engineReady) 1f else 0.55f
     }
 
-    private fun pedidoYoutube(url: String, audioOnly: Boolean, workDir: File, outroCliente: Boolean) =
+    // Pedido do motor para qualquer site (2.4): YouTube, Instagram,
+    // TikTok etc. e tambem a busca no YouTube das musicas do Spotify.
+    // nomeSaida fixa o nome do arquivo (Spotify: "Artista - Musica").
+    private fun pedidoMotor(
+        url: String, audioOnly: Boolean, workDir: File, outroCliente: Boolean,
+        nomeSaida: String? = null
+    ) =
         YoutubeDLRequest(url).apply {
             // Playlist inteira so quando ele liga a opcao; senao, um video so.
             if (baixarPlaylist) addOption("--yes-playlist") else addOption("--no-playlist")
@@ -1414,6 +1497,8 @@ class MainActivity : Activity() {
             if (outroCliente) addOption("--extractor-args", "youtube:player_client=android,ios,web")
             val nome = nomePersonalizado.trim()
             val modelo = when {
+                nomeSaida != null ->
+                    nomeSaida.replace(Regex("[/\\\\:*?\"<>|]"), "_").take(90) + ".%(ext)s"
                 baixarPlaylist -> "%(playlist_index)02d - %(title).70B.%(ext)s"
                 nome.isNotEmpty() -> nome.replace(Regex("[/\\\\:*?\"<>|]"), "_") + ".%(ext)s"
                 else -> "%(title).80B.%(ext)s"
@@ -1521,15 +1606,17 @@ class MainActivity : Activity() {
         baixarUm(proximo.first, proximo.second) { processarFila() }
     }
 
+    // Um item para o motor baixar: entrada (link ou busca) e nome
+    // fixo do arquivo, quando tiver (Spotify).
+    private data class ItemMotor(val entrada: String, val nomeSaida: String? = null)
+
     private fun baixarUm(rawUrl: String, audioOnly: Boolean, aoTerminar: () -> Unit) {
-        if (!MediaSourceRegistry.isYouTubeUrl(rawUrl)) {
-            val directMedia = MediaSourceRegistry.resolveDirectMedia(rawUrl)
-            if (directMedia == null) {
-                mostrarEstado("Esta fonte ainda não possui um conector compatível. O Baixar aceita links do YouTube e links diretos de arquivos de vídeo/áudio.")
-                aoTerminar()
-                return
-            }
-            if ((directMedia.kind == MediaKind.AUDIO) != audioOnly) {
+        // Arquivo direto (video, audio, foto, PDF, APK): caminho proprio.
+        val directMedia = MediaSourceRegistry.resolveDirectMedia(rawUrl)
+        if (directMedia != null && !MediaSourceRegistry.isYouTubeUrl(rawUrl)) {
+            val troca = (directMedia.kind == MediaKind.VIDEO && audioOnly) ||
+                (directMedia.kind == MediaKind.AUDIO && !audioOnly)
+            if (troca) {
                 mostrarEstado(
                     if (audioOnly) "O link informado é um vídeo. Escolha MP4 para baixá-lo."
                     else "O link informado é um áudio. Escolha MP3 para baixá-lo."
@@ -1541,7 +1628,109 @@ class MainActivity : Activity() {
             aoTerminar()
             return
         }
+        if (!rawUrl.startsWith("http://", true) && !rawUrl.startsWith("https://", true)) {
+            mostrarEstado("Cole um link válido para baixar.")
+            aoTerminar()
+            return
+        }
+        // Spotify: le nome/artista e baixa o audio do YouTube em MP3.
+        // Outros sites: o motor reconhece o link (Instagram, TikTok,
+        // Facebook, X, SoundCloud, Vimeo, Twitch, podcast, Reddit,
+        // Pinterest, Dailymotion, Bandcamp, Kwai, Threads...).
+        val spotify = MediaSourceRegistry.isSpotifyUrl(rawUrl)
+        val audioEfetivo = audioOnly || MediaSourceRegistry.fonteSoAudio(rawUrl)
+        baixarComMotor(rawUrl, audioEfetivo, aoTerminar) {
+            if (spotify) itensDoSpotify(rawUrl)
+            else listOf(ItemMotor(rawUrl))
+        }
+    }
 
+    // Le o link do Spotify (musica, album, playlist, episodio) pela
+    // pagina publica do embed: titulo e artista de cada faixa.
+    // Devolve a busca no YouTube de cada uma, com nome "Artista - Musica".
+    private fun itensDoSpotify(url: String): List<ItemMotor> {
+        val caminho = runCatching { Uri.parse(url).path.orEmpty() }.getOrDefault("")
+        val partes = caminho.split('/').filter { it.isNotBlank() }
+        val idxTipo = partes.indexOfFirst {
+            it in listOf("track", "album", "playlist", "episode", "show")
+        }
+        if (idxTipo < 0 || idxTipo + 1 >= partes.size) {
+            throw IllegalStateException("spotify-link")
+        }
+        val tipo = partes[idxTipo]
+        val id = partes[idxTipo + 1]
+        val conexao = URL("https://open.spotify.com/embed/$tipo/$id")
+            .openConnection() as HttpURLConnection
+        conexao.connectTimeout = 10000
+        conexao.readTimeout = 15000
+        conexao.setRequestProperty("User-Agent", "Mozilla/5.0")
+        val pagina = conexao.inputStream.bufferedReader().use { it.readText() }
+        val jsonBruto = Regex(
+            "<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>",
+            RegexOption.DOT_MATCHES_ALL
+        ).find(pagina)?.groupValues?.get(1)
+            ?: throw IllegalStateException("spotify-leitura")
+        val entidade = JSONObject(jsonBruto)
+            .getJSONObject("props").getJSONObject("pageProps")
+            .getJSONObject("state").getJSONObject("data")
+            .getJSONObject("entity")
+        val faixas = mutableListOf<Pair<String, String>>()
+        val lista = entidade.optJSONArray("trackList")
+        if (lista != null && lista.length() > 0) {
+            for (i in 0 until lista.length()) {
+                val faixa = lista.optJSONObject(i) ?: continue
+                val titulo = faixa.optString("title").trim()
+                if (titulo.isEmpty()) continue
+                faixas.add(titulo to faixa.optString("subtitle").trim())
+            }
+        } else {
+            val titulo = entidade.optString("name").trim()
+                .ifEmpty { entidade.optString("title").trim() }
+            val artistas = entidade.optJSONArray("artists")
+            val nomes = mutableListOf<String>()
+            if (artistas != null) {
+                for (i in 0 until artistas.length()) {
+                    artistas.optJSONObject(i)?.optString("name")?.trim()
+                        ?.takeIf { it.isNotEmpty() }?.let { nomes.add(it) }
+                }
+            }
+            if (titulo.isNotEmpty()) faixas.add(titulo to nomes.joinToString(", "))
+        }
+        if (faixas.isEmpty()) throw IllegalStateException("spotify-vazio")
+        val varias = faixas.size > 1
+        return faixas.mapIndexed { i, (titulo, artista) ->
+            val busca = if (artista.isNotEmpty()) "$artista - $titulo" else titulo
+            val nome = if (varias) {
+                String.format(Locale.US, "%02d - %s", i + 1, busca)
+            } else busca
+            ItemMotor("ytsearch1:$busca", nome)
+        }
+    }
+
+    private fun mimeDe(nome: String): String =
+        when (nome.substringAfterLast('.', "").lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "opus" -> "audio/opus"
+            "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "pdf" -> "application/pdf"
+            "apk" -> "application/vnd.android.package-archive"
+            else -> "video/mp4"
+        }
+
+    private fun baixarComMotor(
+        rawUrl: String, audioOnly: Boolean, aoTerminar: () -> Unit,
+        prepararItens: () -> List<ItemMotor>
+    ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -1557,9 +1746,13 @@ class MainActivity : Activity() {
         btnRetry.visibility = View.GONE
         ultimoProgresso = 0
         progressBar.progress = 0
+        val fonte = MediaSourceRegistry.nomeFonte(rawUrl)
         mostrarEstado(
-            (if (audioOnly) "Preparando áudio MP3..." else "Preparando vídeo MP4...") +
-                if (filaDownloads.isNotEmpty()) " (" + filaDownloads.size + " na fila)" else ""
+            when {
+                fonte == "Spotify" -> "Lendo o Spotify..."
+                audioOnly -> "Preparando áudio MP3..."
+                else -> "Preparando vídeo MP4..."
+            } + if (filaDownloads.isNotEmpty()) " (" + filaDownloads.size + " na fila)" else ""
         )
 
         scope.launch {
@@ -1571,34 +1764,64 @@ class MainActivity : Activity() {
             try {
                 engineInitJob?.join()
                 val salvos = withContext(Dispatchers.IO) {
-                    try {
-                        executarPedido(pedidoYoutube(rawUrl, audioOnly, workDir, false))
-                    } catch (primeiraFalha: Exception) {
-                        val msg = primeiraFalha.message.orEmpty()
-                        val recusa = msg.contains("Precondition check failed") ||
-                            msg.contains("HTTP Error 400") || msg.contains("HTTP Error 403") ||
-                            msg.contains("Sign in to confirm")
-                        if (!recusa) throw primeiraFalha
-                        runCatching { YoutubeDL.getInstance().updateYoutubeDL(applicationContext) }
-                        executarPedido(pedidoYoutube(rawUrl, audioOnly, workDir, true))
+                    val itens = prepararItens()
+                    var falhas = 0
+                    var ultimaFalha: Exception? = null
+                    itens.forEachIndexed { indice, item ->
+                        if (itens.size > 1) {
+                            runOnUiThread {
+                                statusText.text = "Baixando ${indice + 1} de ${itens.size}" +
+                                    (item.nomeSaida?.let { ": $it" } ?: "")
+                            }
+                        }
+                        try {
+                            try {
+                                executarPedido(
+                                    pedidoMotor(item.entrada, audioOnly, workDir, false, item.nomeSaida)
+                                )
+                            } catch (primeiraFalha: Exception) {
+                                val msg = primeiraFalha.message.orEmpty()
+                                val recusa = MediaSourceRegistry.isYouTubeUrl(rawUrl) &&
+                                    (msg.contains("Precondition check failed") ||
+                                        msg.contains("HTTP Error 400") ||
+                                        msg.contains("HTTP Error 403") ||
+                                        msg.contains("Sign in to confirm"))
+                                if (!recusa) throw primeiraFalha
+                                runCatching {
+                                    YoutubeDL.getInstance().updateYoutubeDL(applicationContext)
+                                }
+                                executarPedido(
+                                    pedidoMotor(item.entrada, audioOnly, workDir, true, item.nomeSaida)
+                                )
+                            }
+                        } catch (e: Exception) {
+                            // Playlist do Spotify: uma faixa que falha nao
+                            // derruba as outras; so falha tudo se nenhuma vier.
+                            if (itens.size == 1) throw e
+                            falhas++
+                            ultimaFalha = e
+                        }
                     }
                     val arquivos = workDir.listFiles()
                         ?.filter { it.isFile && it.length() > 0 && !it.name.endsWith(".part") }
                         .orEmpty()
                     val midias = arquivos.filter {
-                        it.extension.lowercase() in listOf("mp4", "mp3", "m4a", "webm", "mkv")
+                        it.extension.lowercase() in listOf(
+                            "mp4", "mp3", "m4a", "webm", "mkv", "mov",
+                            "opus", "ogg", "wav", "flac",
+                            "jpg", "jpeg", "png", "webp", "gif"
+                        )
                     }
-                    if (midias.isEmpty()) throw IllegalStateException("Nenhum arquivo foi gerado.")
+                    if (midias.isEmpty()) {
+                        throw ultimaFalha
+                            ?: IllegalStateException("Nenhum arquivo foi gerado.")
+                    }
                     val resultado = mutableListOf<Pair<String, String?>>()
                     midias.sortedBy { it.name }.forEach { arquivo ->
-                        val mime = when (arquivo.extension.lowercase()) {
-                            "mp3" -> "audio/mpeg"
-                            "m4a" -> "audio/mp4"
-                            "webm" -> "video/webm"
-                            "mkv" -> "video/x-matroska"
-                            else -> "video/mp4"
-                        }
-                        resultado.add(saveToDownloads(arquivo, audioOnly, mime) to ultimaUriSalva)
+                        resultado.add(
+                            saveToDownloads(arquivo, audioOnly, mimeDe(arquivo.name)) to
+                                ultimaUriSalva
+                        )
                     }
                     // Legendas vao junto, na mesma pasta.
                     arquivos.filter { it.extension.lowercase() in listOf("srt", "vtt") }
@@ -1627,9 +1850,7 @@ class MainActivity : Activity() {
                             dataMillis = System.currentTimeMillis(),
                             ondeSalvou = caminho,
                             uri = uriSalva,
-                            mimeType = if (nome.endsWith(".mp3", true)) "audio/mpeg"
-                                else if (nome.endsWith(".m4a", true)) "audio/mp4"
-                                else "video/mp4"
+                            mimeType = mimeDe(nome)
                         )
                     )
                 }
@@ -1638,7 +1859,7 @@ class MainActivity : Activity() {
                 atualizarRotulosOpcoes()
                 mostrarHistorico()
             } catch (e: Exception) {
-                mostrarEstado(mensagemErroCurta(e) + " O que já baixou fica guardado para continuar.")
+                mostrarEstado(mensagemErroCurta(e, fonte) + " O que já baixou fica guardado para continuar.")
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = View.VISIBLE
                 // Volta pra frente da fila: Tentar de novo continua do .part.
@@ -1653,16 +1874,34 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun mensagemErroCurta(e: Exception): String {
+    private fun mensagemErroCurta(e: Exception, fonte: String? = null): String {
         val msg = e.message.orEmpty()
+        val nome = fonte ?: "site"
         return when {
+            msg.startsWith("spotify-") ->
+                "Não consegui ler esse link do Spotify. Confira se é música, álbum ou playlist pública."
             msg.contains("Precondition check failed") || msg.contains("HTTP Error 400") ->
                 "O YouTube recusou o download agora. Toque em Tentar de novo."
-            msg.contains("HTTP Error 403") || msg.contains("Sign in to confirm") ->
+            msg.contains("Sign in to confirm") && fonte == "YouTube" ->
                 "O YouTube bloqueou este download. Toque em Tentar de novo mais tarde."
-            msg.contains("Video unavailable") || msg.contains("Private video") ->
-                "Este vídeo não está disponível ou é privado."
-            else -> "Não foi possível baixar. Toque em Tentar de novo."
+            msg.contains("login", true) || msg.contains("cookies", true) ||
+                msg.contains("Sign in", true) || msg.contains("log in", true) ->
+                "O $nome pediu login para baixar isso. Sem login não dá."
+            msg.contains("rate-limit", true) || msg.contains("rate limit", true) ||
+                msg.contains("HTTP Error 429") ->
+                "O $nome limitou os downloads agora. Tente de novo mais tarde."
+            msg.contains("HTTP Error 403") ->
+                "O $nome bloqueou este download. Toque em Tentar de novo mais tarde."
+            msg.contains("Private", true) || msg.contains("unavailable", true) ||
+                msg.contains("not available", true) ->
+                "Isso não está disponível ou é privado no $nome."
+            msg.contains("Unsupported URL", true) || msg.contains("No video formats", true) ->
+                "Não achei vídeo, música ou foto para baixar nesse link."
+            msg.contains("Requested format is not available", true) ->
+                "Esse link não tem esse tipo. Tente o outro botão (MP4/MP3)."
+            msg.contains("is live", true) || msg.contains("live event", true) ->
+                "Isso ainda está ao vivo. Baixe depois que a live terminar."
+            else -> "Não foi possível baixar do $nome. Toque em Tentar de novo."
         }
     }
 
@@ -2015,7 +2254,7 @@ class MainActivity : Activity() {
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "2.3"
+            "2.4"
         ) { })
         mostrarPagina("configuracoes", pagina)
     }
