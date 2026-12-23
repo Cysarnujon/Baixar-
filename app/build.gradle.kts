@@ -1,3 +1,5 @@
+import java.io.File
+import java.net.URI
 import java.util.Base64
 
 plugins {
@@ -151,9 +153,9 @@ val baixarFontesManrope = tasks.register("baixarFontesManrope") {
         val pasta = layout.projectDirectory.dir("src/main/res/font").asFile
         pasta.mkdirs()
         fontes.forEach { (nome, url) ->
-            val destino = java.io.File(pasta, nome)
+            val destino = File(pasta, nome)
             if (!destino.exists() || destino.length() < 50_000) {
-                java.net.URI(url).toURL().openStream().use { entrada ->
+                URI(url).toURL().openStream().use { entrada ->
                     destino.outputStream().use { saida -> entrada.copyTo(saida) }
                 }
             }
