@@ -4,7 +4,7 @@
         <item name="colorPrimary">#3B82F6</item>
         <item name="colorPrimaryDark">#05080F</item>
         <item name="colorAccent">#60A5FA</item>
-        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFamily">@font/manrope</item>
         <item name="android:windowBackground">#05080F</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">#0C1526</item>
@@ -12,7 +12,7 @@
         <item name="android:alertDialogTheme">@style/Theme.Baixar.Dialog</item>
     </style>
     <style name="Theme.Baixar.Dialog" parent="Theme.AppCompat.Dialog.Alert">
-        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFamily">@font/manrope</item>
         <item name="android:windowBackground">@drawable/dialog_fundo</item>
         <item name="android:textColorPrimary">#F8FAFC</item>
         <item name="android:textColorSecondary">#8FA1B8</item>

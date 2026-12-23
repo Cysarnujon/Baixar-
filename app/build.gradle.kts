@@ -13,8 +13,8 @@ android {
         applicationId = "com.cysarnujon.baixar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
 
         ndk {
             // Celulares do Fernando sao arm64. Sem armeabi-v7a, o APK nao
@@ -134,3 +134,30 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
+
+// Fonte Manrope embutida no APK: os arquivos .ttf sao binarios e nao sobem
+// pelo conector do GitHub (so texto), entao o build baixa os pesos oficiais
+// do Google Fonts para res/font antes de compilar os recursos. No aparelho
+// a fonte vai dentro do APK e funciona sem internet.
+val baixarFontesManrope = tasks.register("baixarFontesManrope") {
+    val fontes = mapOf(
+        "manrope_400.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk79FO_F.ttf",
+        "manrope_500.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk7PFO_F.ttf",
+        "manrope_600.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4jE-_F.ttf",
+        "manrope_700.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4aE-_F.ttf",
+        "manrope_800.ttf" to "https://fonts.gstatic.com/s/manrope/v23/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E-_F.ttf"
+    )
+    doLast {
+        val pasta = layout.projectDirectory.dir("src/main/res/font").asFile
+        pasta.mkdirs()
+        fontes.forEach { (nome, url) ->
+            val destino = java.io.File(pasta, nome)
+            if (!destino.exists() || destino.length() < 50_000) {
+                java.net.URI(url).toURL().openStream().use { entrada ->
+                    destino.outputStream().use { saida -> entrada.copyTo(saida) }
+                }
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(baixarFontesManrope) }

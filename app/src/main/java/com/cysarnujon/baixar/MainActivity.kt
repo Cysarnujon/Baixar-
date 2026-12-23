@@ -96,6 +96,9 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var btnRetry: Button
     private lateinit var historicoBox: LinearLayout
+    private lateinit var paginaBox: FrameLayout
+    private lateinit var caixaBuscaHistorico: FrameLayout
+    private var paginaAtual: String? = null
     private lateinit var btnVerTudo: TextView
     private var ultimoAudioOnly: Boolean? = null
     private var qualidadeIdx = 0
@@ -238,11 +241,19 @@ class MainActivity : Activity() {
         )
     }
 
-    // Uma so tipografia no app inteiro: mesma familia, peso por hierarquia.
-    private fun fonte(peso: Int): Typeface = when {
-        peso >= 700 -> Typeface.create("sans-serif", Typeface.BOLD)
-        peso >= 500 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        else -> Typeface.create("sans-serif", Typeface.NORMAL)
+    // Uma so tipografia no app inteiro: Manrope embutida no APK (nao e a
+    // fonte padrao do Android), peso por hierarquia.
+    private val fontesManrope = mutableMapOf<Int, Typeface>()
+    private fun fonte(peso: Int): Typeface = fontesManrope.getOrPut(peso) {
+        val recurso = when {
+            peso >= 800 -> R.font.manrope_800
+            peso >= 700 -> R.font.manrope_700
+            peso >= 600 -> R.font.manrope_600
+            peso >= 500 -> R.font.manrope_500
+            else -> R.font.manrope_400
+        }
+        androidx.core.content.res.ResourcesCompat.getFont(this, recurso)
+            ?: Typeface.DEFAULT
     }
 
     private fun TextView.estilo(tamanho: Float, cor: Int, peso: Int = 400, espacamento: Float = 0f) {
@@ -310,7 +321,7 @@ class MainActivity : Activity() {
         val scroll = rolagem
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(32))
+            setPadding(dp(16), dp(14), dp(16), dp(28))
         }
 
         // Cabecalho no estilo da foto: icone em gradiente, nome, selo PRO.
@@ -321,7 +332,7 @@ class MainActivity : Activity() {
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_logo)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         }
         val titulos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -333,7 +344,7 @@ class MainActivity : Activity() {
         }
         linhaNome.addView(TextView(this).apply {
             text = "Baixar"
-            estilo(26f, TEXTO, 700, -0.01f)
+            estilo(24f, TEXTO, 800, -0.01f)
         })
         linhaNome.addView(TextView(this).apply {
             text = "PRO"
@@ -366,13 +377,10 @@ class MainActivity : Activity() {
             setOnClickListener { acao() }
         }
         cabecalho.addView(botaoTopo(R.drawable.ic_settings) { abrirConfiguracoes() })
-        cabecalho.addView(botaoTopo(R.drawable.ic_download) {
-            rolagem.post { rolagem.smoothScrollTo(0, historicoBox.top) }
-        })
         root.addView(cabecalho)
 
         root.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, dp(24))
+            layoutParams = LinearLayout.LayoutParams(1, dp(18))
         })
 
         // Cartao do link: campo + colar/limpar.
@@ -380,7 +388,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = superficie(24)
             elevation = dp(6).toFloat()
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         urlInput = EditText(this).apply {
             hint = "Cole um link do YouTube..."
@@ -417,18 +425,18 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        btnPaste = botao("Colar link", gradienteVertical(intArrayOf(Color.parseColor("#16283F"), Color.parseColor("#101D30")), 14, Color.parseColor("#2A4A66")), 48, 13f).apply {
+        btnPaste = botao("Colar link", gradienteVertical(intArrayOf(Color.parseColor("#16283F"), Color.parseColor("#101D30")), 14, Color.parseColor("#2A4A66")), 44, 13f).apply {
             setTextColor(Color.parseColor("#A9D1F5"))
             iconeNoBotao(this, R.drawable.ic_paste, Color.parseColor("#A9D1F5"), 19)
             elevation = dp(3).toFloat()
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }
             setOnClickListener { pasteFromClipboard() }
         }
-        btnClear = botao("Limpar", gradienteVertical(intArrayOf(Color.parseColor("#2A161C"), Color.parseColor("#1D1015")), 14, Color.parseColor("#5A2A33")), 48, 13f).apply {
+        btnClear = botao("Limpar", gradienteVertical(intArrayOf(Color.parseColor("#2A161C"), Color.parseColor("#1D1015")), 14, Color.parseColor("#5A2A33")), 44, 13f).apply {
             setTextColor(Color.parseColor("#F2A0A8"))
             iconeNoBotao(this, R.drawable.ic_trash, Color.parseColor("#F27D8A"), 19)
             elevation = dp(3).toFloat()
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(6) }
             setOnClickListener { urlInput.setText("") }
         }
         actionRow.addView(btnPaste)
@@ -437,10 +445,10 @@ class MainActivity : Activity() {
         root.addView(cartaoLink)
 
         // Um botao so: abre a barra com as opcoes MP4/MP3 e recolhe.
-        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 58, 16f).apply {
+        btnBaixar = botao("Baixar", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 52, 15.5f).apply {
             elevation = dp(8).toFloat()
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(58)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
             ).apply { topMargin = dp(16) }
             setOnClickListener { alternarOpcoes() }
         }
@@ -450,29 +458,33 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 54, 14.5f).apply {
+        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9"))), 48, 14f).apply {
             iconeNoBotao(this, R.drawable.ic_video)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981"))), 54, 14.5f).apply {
+        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981"))), 48, 14f).apply {
             iconeNoBotao(this, R.drawable.ic_headphones)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = true) }
         }
         opcoesBox.addView(btnMp4)
         opcoesBox.addView(btnMp3)
         fun botaoOpcao(rotulo: String, acao: () -> Unit): Button =
-            botao(rotulo, gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 999, BORDA_SUAVE), 40, 12f).apply {
+            botao(rotulo, gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE), 48, 11.5f).apply {
                 isAllCaps = false
-                typeface = fonte(500)
+                typeface = fonte(600)
                 letterSpacing = 0f
                 setTextColor(SUAVE)
-                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                maxLines = 2
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.15f)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                 setOnClickListener { acao() }
             }
         val linhaOpcoes1 = LinearLayout(this).apply {
@@ -556,7 +568,7 @@ class MainActivity : Activity() {
         ).apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(12) }
             setOnClickListener {
                 visibility = View.GONE
@@ -577,21 +589,7 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(12) }
             setOnClickListener { updateEngine() }
         }
-        root.addView(btnUpdate)
 
-        val linhaHistorico = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(28); bottomMargin = dp(12) }
-        }
-        linhaHistorico.addView(TextView(this).apply {
-            text = "Histórico"
-            estilo(20f, TEXTO, 700, -0.01f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
         btnVerTudo = TextView(this).apply {
             text = "Ver tudo"
             estilo(13.5f, AZUL_CLARO, 500)
@@ -602,8 +600,6 @@ class MainActivity : Activity() {
                 mostrarHistorico()
             }
         }
-        linhaHistorico.addView(btnVerTudo)
-        root.addView(linhaHistorico)
 
         val campoBusca = EditText(this).apply {
             hint = "Buscar no histórico pelo nome..."
@@ -626,18 +622,27 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(t: Editable?) {}
             })
         }
-        val caixaBusca = FrameLayout(this)
-        caixaBusca.addView(campoBusca)
-        caixaBusca.addView(iconeSolto(R.drawable.ic_search, APAGADO, 22).apply {
+        caixaBuscaHistorico = FrameLayout(this)
+        caixaBuscaHistorico.addView(campoBusca)
+        caixaBuscaHistorico.addView(iconeSolto(R.drawable.ic_search, APAGADO, 22).apply {
             layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or Gravity.START)
                 .apply { marginStart = dp(14) }
         })
-        root.addView(caixaBusca)
         historicoBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(historicoBox)
 
         scroll.addView(root)
-        setContentView(scroll)
+        // Paginas em tela inteira (configuracoes/historico) por cima da inicial.
+        paginaBox = FrameLayout(this).apply {
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(FUNDO_TOPO, FUNDO, Color.BLACK)
+            )
+        }
+        val palco = FrameLayout(this)
+        palco.addView(scroll)
+        palco.addView(paginaBox)
+        setContentView(palco)
         alternarOpcoes(false)
         animarEntrada(cabecalho, 0)
         animarEntrada(cartaoLink, 60)
@@ -731,7 +736,12 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (emTelaCheia) alternarTelaCheia() else super.onBackPressed()
+        when {
+            emTelaCheia -> alternarTelaCheia()
+            paginaAtual == "historico" -> abrirConfiguracoes()
+            paginaAtual != null -> fecharPagina()
+            else -> super.onBackPressed()
+        }
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -1253,51 +1263,193 @@ class MainActivity : Activity() {
         statusText.text = texto
     }
 
+    // ---------- Paginas em tela inteira: configuracoes e historico ----------
+
+    private fun fecharPagina() {
+        paginaAtual = null
+        pararPlayers()
+        paginaBox.visibility = View.GONE
+        paginaBox.removeAllViews()
+    }
+
+    private fun mostrarPagina(nome: String, conteudo: LinearLayout) {
+        paginaAtual = nome
+        paginaBox.removeAllViews()
+        val rolagemPagina = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        rolagemPagina.addView(conteudo)
+        paginaBox.addView(rolagemPagina)
+        paginaBox.visibility = View.VISIBLE
+        paginaBox.alpha = 0f
+        paginaBox.translationX = dp(24).toFloat()
+        paginaBox.animate().alpha(1f).translationX(0f).setDuration(240)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    private fun cabecalhoPagina(titulo: String, voltar: () -> Unit): LinearLayout {
+        val linha = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        linha.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_back)
+            setColorFilter(TEXTO)
+            contentDescription = "Voltar"
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            background = tocavel(superficie(14), 14)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { voltar() }
+        })
+        linha.addView(TextView(this).apply {
+            text = titulo
+            estilo(24f, TEXTO, 800, -0.01f)
+            setPadding(dp(14), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        })
+        return linha
+    }
+
+    private fun linhaOpcao(
+        icone: Int, titulo: String, subtitulo: String,
+        selo: String? = null, acao: () -> Unit
+    ): LinearLayout {
+        val linha = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = tocavel(superficie(18), 18)
+            elevation = dp(2).toFloat()
+            setPadding(dp(14), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener { acao() }
+        }
+        linha.addView(ImageView(this).apply {
+            setImageResource(icone)
+            setColorFilter(AZUL_CLARO)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = arredondado(Color.parseColor("#16283F"), 14)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        })
+        val textos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        textos.addView(TextView(this).apply {
+            text = titulo
+            estilo(15.5f, TEXTO, 600)
+        })
+        textos.addView(TextView(this).apply {
+            text = subtitulo
+            estilo(12.5f, APAGADO, 400)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(2), 0, 0)
+        })
+        linha.addView(textos)
+        if (selo != null) {
+            linha.addView(TextView(this).apply {
+                text = selo
+                estilo(11.5f, AZUL_CLARO, 700)
+                background = arredondado(Color.parseColor("#16283F"), 999)
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+            })
+        } else {
+            linha.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_chevron)
+                setColorFilter(APAGADO)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            })
+        }
+        return linha
+    }
+
     private fun abrirConfiguracoes() {
         val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
         val soWifi = prefs.getBoolean("so_wifi", false)
         val temPasta = prefs.getString("pasta_uri", null) != null
-        val livreGb = espacoLivreGb()
-        val itens = arrayOf(
-            "Atualizar motor (yt-dlp)",
-            "Baixar só no Wi-Fi: " + if (soWifi) "Ligado" else "Desligado",
-            "Pasta de destino: " + if (temPasta) "escolhida por você" else "Downloads/Baixar",
-            if (temPasta) "Voltar para Downloads/Baixar" else "Escolher pasta de destino",
-            "Espaço livre no celular: " + String.format(Locale.US, "%.1f GB", livreGb),
-            "Versão 1.7"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Configurações")
-            .setItems(itens) { _, qual ->
-                when (qual) {
-                    0 -> updateEngine()
-                    1 -> {
-                        prefs.edit().putBoolean("so_wifi", !soWifi).apply()
-                        abrirConfiguracoes()
-                    }
-                    2, 3 -> {
-                        if (temPasta && qual == 3) {
-                            prefs.edit().remove("pasta_uri").apply()
-                            avisoBreve("Destino voltou para Downloads/Baixar.")
-                        } else {
-                            runCatching {
-                                startActivityForResult(
-                                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                                        addFlags(
-                                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                                        )
-                                    }, 88
-                                )
-                            }.onFailure {
-                                mostrarEstado("Não foi possível abrir o seletor de pasta.")
-                            }
-                        }
-                    }
-                }
-            }
-            .show()
+        val totalHistorico = Historico.listar(this).size
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        pagina.addView(cabecalhoPagina("Configurações") { fecharPagina() })
+        pagina.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, dp(20))
+        })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_history, "Histórico",
+            if (totalHistorico == 1) "1 arquivo baixado" else "$totalHistorico arquivos baixados"
+        ) { abrirHistorico() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_refresh, "Atualizar motor",
+            "Baixa a versão mais nova do yt-dlp"
+        ) { fecharPagina(); updateEngine() })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_wifi, "Baixar só no Wi-Fi",
+            "Não usa os dados móveis para baixar",
+            if (soWifi) "Ligado" else "Desligado"
+        ) {
+            prefs.edit().putBoolean("so_wifi", !soWifi).apply()
+            abrirConfiguracoes()
+        })
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_folder, "Pasta de destino",
+            if (temPasta) "Escolhida por você" else "Downloads/Baixar"
+        ) {
+            runCatching {
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        )
+                    }, 88
+                )
+            }.onFailure { mostrarEstado("Não foi possível abrir o seletor de pasta.") }
+        })
+        if (temPasta) {
+            pagina.addView(linhaOpcao(
+                R.drawable.ic_folder, "Voltar para Downloads/Baixar",
+                "Desfaz a pasta escolhida"
+            ) {
+                prefs.edit().remove("pasta_uri").apply()
+                abrirConfiguracoes()
+            })
+        }
+        pagina.addView(linhaOpcao(
+            R.drawable.ic_storage, "Espaço livre no celular",
+            String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
+            "1.8"
+        ) { })
+        mostrarPagina("configuracoes", pagina)
+    }
+
+    private fun abrirHistorico() {
+        val pagina = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        val cabecalho = cabecalhoPagina("Histórico") { abrirConfiguracoes() }
+        (btnVerTudo.parent as? ViewGroup)?.removeView(btnVerTudo)
+        cabecalho.addView(btnVerTudo)
+        pagina.addView(cabecalho)
+        pagina.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, dp(16))
+        })
+        (caixaBuscaHistorico.parent as? ViewGroup)?.removeView(caixaBuscaHistorico)
+        pagina.addView(caixaBuscaHistorico)
+        (historicoBox.parent as? ViewGroup)?.removeView(historicoBox)
+        pagina.addView(historicoBox)
+        mostrarPagina("historico", pagina)
+        mostrarHistorico()
     }
 
     private fun cartaoHistorico(item: ItemHistorico): LinearLayout {
@@ -1897,13 +2049,13 @@ class MainActivity : Activity() {
     private fun atualizarRotulosOpcoes() {
         if (!::btnQualidade.isInitialized) return
         val qualidades = listOf("Auto", "1080p", "720p", "480p", "360p")
-        btnQualidade.text = "Qualidade: " + qualidades[qualidadeIdx]
-        btnLegenda.text = "Legenda: " + if (baixarLegenda) "Sim" else "Não"
-        btnPlaylist.text = "Playlist: " + if (baixarPlaylist) "Sim" else "Não"
-        btnTrecho.text = if (trechoInicio.isEmpty() && trechoFim.isEmpty()) "Trecho"
-            else "Trecho " + trechoInicio.ifEmpty { "0" } + "-" + trechoFim.ifEmpty { "fim" }
-        btnNome.text = if (nomePersonalizado.isEmpty()) "Renomear" else "Nome definido"
-        btnFila.text = "Fila (" + filaDownloads.size + ")"
+        btnQualidade.text = "Qualidade\n" + qualidades[qualidadeIdx]
+        btnLegenda.text = "Legenda\n" + if (baixarLegenda) "Sim" else "Não"
+        btnPlaylist.text = "Playlist\n" + if (baixarPlaylist) "Sim" else "Não"
+        btnTrecho.text = if (trechoInicio.isEmpty() && trechoFim.isEmpty()) "Trecho\ninteiro"
+            else "Trecho\n" + trechoInicio.ifEmpty { "0" } + "-" + trechoFim.ifEmpty { "fim" }
+        btnNome.text = if (nomePersonalizado.isEmpty()) "Renomear\noriginal" else "Renomear\ndefinido"
+        btnFila.text = "Fila\n" + filaDownloads.size
         pintarChip(btnQualidade, qualidadeIdx != 0)
         pintarChip(btnLegenda, baixarLegenda)
         pintarChip(btnPlaylist, baixarPlaylist)
@@ -1914,9 +2066,9 @@ class MainActivity : Activity() {
 
     private fun pintarChip(botao: Button, ativo: Boolean) {
         botao.background = tocavel(
-            if (ativo) gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9")), 999)
-            else gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 999, BORDA_SUAVE),
-            999
+            if (ativo) gradiente(intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#0EA5E9")), 16)
+            else gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 16, BORDA_SUAVE),
+            16
         )
         botao.setTextColor(if (ativo) TEXTO else SUAVE)
     }
