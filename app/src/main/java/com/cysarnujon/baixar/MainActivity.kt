@@ -45,7 +45,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.speech.RecognizerIntent
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -70,6 +69,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,6 +99,18 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var statusText: TextView
     private lateinit var btnRetry: Button
+    private lateinit var btnPausar: Button
+    private lateinit var previaBox: LinearLayout
+    private lateinit var previaImagem: ImageView
+    private lateinit var previaTitulo: TextView
+    private lateinit var previaMeta: TextView
+    private var previaJob: Job? = null
+    private var previaUrlAtual = ""
+    private var processoAtualId: String? = null
+    private var pausandoDownload = false
+    private var pausadoUrl: String? = null
+    private var pausadoAudio = false
+    private var ultimoProgresso = 0
     private lateinit var historicoBox: LinearLayout
     private lateinit var paginaBox: FrameLayout
     private lateinit var caixaBuscaHistorico: FrameLayout
@@ -315,7 +328,7 @@ class MainActivity : Activity() {
         if (linkGuardado.isNotEmpty()) urlInput.setText(linkGuardado)
         mostrarHistorico()
         if (engineReady) {
-            statusText.text = "Pronto! Cole o link e toque em Baixar."
+            if (!isDownloading) cartaoEstado.visibility = View.GONE
             setControlsEnabled(true)
         }
         depois()
@@ -569,66 +582,36 @@ class MainActivity : Activity() {
         val scroll = rolagem
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(28))
+            setPadding(dp(20), dp(20), dp(20), dp(28))
         }
 
-        // Cabecalho no estilo da foto: icone em gradiente, nome, selo PRO.
+        // Minimalismo (2.0): so o nome Baixar e a engrenagem, sem logo
+        // grande, sem selo PRO e sem texto explicando.
         val cabecalho = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logo = ImageView(this).apply {
-            setImageResource(R.drawable.ic_logo)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-        }
-        val titulos = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        val linhaNome = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        linhaNome.addView(TextView(this).apply {
+        cabecalho.addView(TextView(this).apply {
             text = "Baixar"
-            estilo(24f, TEXTO, 800, -0.01f)
-        })
-        linhaNome.addView(TextView(this).apply {
-            text = "PRO"
-            estilo(10f, AZUL_CLARO, 700, 0.12f)
-            gravity = Gravity.CENTER
-            background = arredondado(ACENTO_FUNDO, 999)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+            estilo(26f, TEXTO, 800, -0.01f)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(10) }
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
         })
-        titulos.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        titulos.addView(linhaNome)
-        titulos.addView(TextView(this).apply {
-            text = "YT-DLP Engine v2026.12"
-            estilo(12.5f, APAGADO, 500, 0.02f)
-            setPadding(0, dp(3), 0, 0)
-        })
-        cabecalho.addView(logo)
-        cabecalho.addView(titulos)
         fun botaoTopo(recurso: Int, acao: () -> Unit) = ImageView(this).apply {
             setImageResource(recurso)
             setColorFilter(SUAVE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = tocavel(superficie(14), 14)
-            elevation = dp(2).toFloat()
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = tocavel(arredondado(Color.TRANSPARENT, 999), 999)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
             setOnClickListener { acao() }
         }
         cabecalho.addView(botaoTopo(R.drawable.ic_settings) { abrirConfiguracoes() })
         root.addView(cabecalho)
 
         root.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(1, dp(18))
+            layoutParams = LinearLayout.LayoutParams(1, dp(44))
         })
 
         // Campo do link + colar/limpar direto no fundo, sem o bloco
@@ -645,7 +628,7 @@ class MainActivity : Activity() {
             maxLines = 3
             minHeight = dp(56)
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(48), dp(12), dp(48), dp(12))
+            setPadding(dp(48), dp(12), dp(16), dp(12))
             background = gradienteVertical(
                 intArrayOf(CAMPO, CAMPO), 16, BORDA
             )
@@ -656,13 +639,53 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER_VERTICAL or Gravity.START)
                 .apply { marginStart = dp(14) }
         })
-        caixaCampo.addView(iconeSolto(R.drawable.ic_mic, APAGADO, 22).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL or Gravity.END)
-                .apply { marginEnd = dp(6) }
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-            setOnClickListener { ditarLink() }
-        })
         cartaoLink.addView(caixaCampo)
+        urlInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {
+                agendarPrevia(t?.toString().orEmpty())
+            }
+            override fun afterTextChanged(t: Editable?) {}
+        })
+
+        // Previa do link: miniatura, titulo e duracao antes de baixar.
+        previaBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+        previaImagem = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = arredondado(CARTAO, 12)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(112), dp(63))
+        }
+        val previaTextos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        previaTitulo = TextView(this).apply {
+            estilo(14.5f, TEXTO, 600)
+            setLineSpacing(0f, 1.25f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        previaMeta = TextView(this).apply {
+            estilo(12.5f, APAGADO, 400)
+            setPadding(0, dp(4), 0, 0)
+        }
+        previaTextos.addView(previaTitulo)
+        previaTextos.addView(previaMeta)
+        previaBox.addView(previaImagem)
+        previaBox.addView(previaTextos)
+        cartaoLink.addView(previaBox)
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -672,15 +695,15 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(12) }
         }
         btnPaste = botao("Colar link", gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 14, BORDA), 44, 13f).apply {
-            setTextColor(AZUL_CLARO)
-            iconeNoBotao(this, R.drawable.ic_paste, AZUL_CLARO, 19)
+            setTextColor(SUAVE)
+            iconeNoBotao(this, R.drawable.ic_paste, SUAVE, 19)
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }
             setOnClickListener { pasteFromClipboard() }
         }
         btnClear = botao("Limpar", gradienteVertical(intArrayOf(CARTAO_ALTO, CARTAO), 14, BORDA), 44, 13f).apply {
-            setTextColor(VERMELHO)
-            iconeNoBotao(this, R.drawable.ic_trash, VERMELHO, 19)
+            setTextColor(SUAVE)
+            iconeNoBotao(this, R.drawable.ic_trash, SUAVE, 19)
             elevation = dp(3).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(6) }
             setOnClickListener { urlInput.setText("") }
@@ -700,7 +723,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        btnBaixar = botao("Baixar", gradiente(intArrayOf(AZUL, AZUL_CLARO)), 52, 15.5f).apply {
+        btnBaixar = botao("Baixar", arredondado(AZUL, 16), 52, 15.5f).apply {
             setTextColor(Color.WHITE)
             elevation = dp(8).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
@@ -722,7 +745,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        btnMp4 = botao("Baixar vídeo (MP4)   HD", gradiente(intArrayOf(AZUL, AZUL_CLARO)), 48, 14f).apply {
+        btnMp4 = botao("Baixar vídeo (MP4)", arredondado(AZUL, 16), 48, 14f).apply {
             setTextColor(Color.WHITE)
             iconeNoBotao(this, R.drawable.ic_video, Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
@@ -730,9 +753,9 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(10) }
             setOnClickListener { alternarOpcoes(false); startDownload(audioOnly = false) }
         }
-        btnMp3 = botao("Baixar áudio (MP3)   320kbps", gradiente(intArrayOf(Color.parseColor("#059669"), VERDE)), 48, 14f).apply {
-            setTextColor(Color.WHITE)
-            iconeNoBotao(this, R.drawable.ic_headphones, Color.WHITE)
+        btnMp3 = botao("Baixar áudio (MP3)", superficie(16), 48, 14f).apply {
+            setTextColor(TEXTO)
+            iconeNoBotao(this, R.drawable.ic_headphones, TEXTO)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(10) }
@@ -745,9 +768,8 @@ class MainActivity : Activity() {
         // Estado em cartao, como na foto.
         cartaoEstado = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = superficie(18)
-            elevation = dp(3).toFloat()
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            visibility = View.GONE
+            setPadding(dp(2), dp(4), dp(2), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -769,14 +791,24 @@ class MainActivity : Activity() {
         }
         cartaoEstado.addView(statusText)
         cartaoEstado.addView(progressBar)
+        btnPausar = botao("Pausar", superficie(14), 44, 13f).apply {
+            setTextColor(SUAVE)
+            iconeNoBotao(this, R.drawable.ic_pause, SUAVE, 18)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            ).apply { topMargin = dp(12) }
+            setOnClickListener { pausarOuContinuar() }
+        }
+        cartaoEstado.addView(btnPausar)
         root.addView(cartaoEstado)
 
         btnRetry = botao(
             "Tentar de novo",
-            gradiente(intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EF4444"))),
+            superficie(16),
             54, 15f
         ).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(TEXTO)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
@@ -1023,18 +1055,6 @@ class MainActivity : Activity() {
             .withEndAction { palco.removeView(overlay) }.start()
     }
 
-    private fun ditarLink() {
-        runCatching {
-            startActivityForResult(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale o link")
-                }, 77
-            )
-        }.onFailure { mostrarEstado("Ditado por voz não está disponível neste aparelho.") }
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -1052,11 +1072,6 @@ class MainActivity : Activity() {
                     .putString("pasta_uri", uri.toString()).apply()
                 avisoBreve("Pasta de destino escolhida.")
             }
-        }
-        if (requestCode == 77 && resultCode == RESULT_OK) {
-            val falado = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()?.trim().orEmpty()
-            if (falado.isNotEmpty()) urlInput.setText(falado)
         }
     }
 
@@ -1092,6 +1107,88 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun agendarPrevia(texto: String) {
+        val url = Regex("https?://[^\\s<>\"']+").find(texto)?.value
+            ?.trimEnd('.', ',', ';', ')', ']', '}', '>')
+        if (url.isNullOrEmpty() || !MediaSourceRegistry.isYouTubeUrl(url)) {
+            previaJob?.cancel()
+            previaUrlAtual = ""
+            if (::previaBox.isInitialized) previaBox.visibility = View.GONE
+            return
+        }
+        if (url == previaUrlAtual) return
+        previaUrlAtual = url
+        previaJob?.cancel()
+        previaJob = scope.launch {
+            kotlinx.coroutines.delay(600)
+            if (url != previaUrlAtual || isDownloading) return@launch
+            previaImagem.setImageDrawable(null)
+            previaTitulo.text = "Buscando informações do link..."
+            previaMeta.text = ""
+            previaBox.visibility = View.VISIBLE
+            try {
+                engineInitJob?.join()
+                val info = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().getInfo(url)
+                }
+                if (url != previaUrlAtual) return@launch
+                previaTitulo.text = info.title?.takeIf { it.isNotBlank() } ?: "Vídeo do YouTube"
+                val dur = info.duration.toLong()
+                previaMeta.text = if (dur > 0) formatarDuracao(dur) else ""
+                val thumb = info.thumbnail
+                if (!thumb.isNullOrBlank()) {
+                    val bmp = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val conexao = URL(thumb).openConnection() as HttpURLConnection
+                            conexao.connectTimeout = 8000
+                            conexao.readTimeout = 8000
+                            conexao.inputStream.use { BitmapFactory.decodeStream(it) }
+                        }.getOrNull()
+                    }
+                    if (bmp != null && url == previaUrlAtual) {
+                        previaImagem.setImageBitmap(bmp)
+                    }
+                }
+            } catch (e: Exception) {
+                if (url == previaUrlAtual) previaBox.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun formatarDuracao(segundos: Long): String {
+        val h = segundos / 3600
+        val m = (segundos % 3600) / 60
+        val seg = segundos % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, seg)
+        else String.format(Locale.US, "%d:%02d", m, seg)
+    }
+
+    private fun pausarOuContinuar() {
+        val pausado = pausadoUrl
+        if (pausado != null) {
+            pausadoUrl = null
+            btnPausar.text = "Pausar"
+            iconeNoBotao(btnPausar, R.drawable.ic_pause, SUAVE, 18)
+            filaDownloads.addFirst(pausado to pausadoAudio)
+            atualizarRotulosOpcoes()
+            if (isDownloading) {
+                btnPausar.visibility = View.GONE
+                mostrarEstado("Na fila para continuar de onde parou.")
+            } else {
+                processarFila()
+            }
+            return
+        }
+        val id = processoAtualId ?: return
+        if (!isDownloading) return
+        pausandoDownload = true
+        btnPausar.isEnabled = false
+        statusText.text = "Pausando..."
+        scope.launch(Dispatchers.IO) {
+            runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
+        }
+    }
+
     private fun pasteFromClipboard() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboard.primaryClip
@@ -1110,7 +1207,7 @@ class MainActivity : Activity() {
                 }
                 engineReady = true
                 setControlsEnabled(true)
-                statusText.text = "Pronto! Cole o link e toque em Baixar."
+                if (!isDownloading) cartaoEstado.visibility = View.GONE
                 // Mantem o yt-dlp atualizado sozinho, mas so 1x por dia:
                 // atualizar a cada abertura competia com o download e demorava.
                 val prefs = getSharedPreferences("baixar", Context.MODE_PRIVATE)
@@ -1220,15 +1317,29 @@ class MainActivity : Activity() {
         }
 
     private fun executarPedido(request: YoutubeDLRequest) {
-        YoutubeDL.getInstance().execute(request, null) { progress, etaInSeconds, _ ->
-            runOnUiThread {
-                if (progress >= 0f) {
-                    progressBar.setProgress(progress.toInt().coerceIn(0, 100), true)
-                    statusText.text = "Baixando: ${progress.toInt()}% (restante: ${etaInSeconds}s)"
-                } else {
-                    statusText.text = "Processando / convertendo..."
+        val id = "dl_" + System.nanoTime()
+        processoAtualId = id
+        try {
+            YoutubeDL.getInstance().execute(request, id) { progress, etaInSeconds, linha ->
+                runOnUiThread {
+                    if (progress >= 0f) {
+                        ultimoProgresso = progress.toInt().coerceIn(0, 100)
+                        progressBar.setProgress(ultimoProgresso, true)
+                        val velocidade = linha?.let {
+                            Regex("at\\s+([\\d.]+\\s*[KMG]iB/s)").find(it)?.groupValues?.get(1)
+                        }
+                        statusText.text = buildString {
+                            append("Baixando: $ultimoProgresso%")
+                            if (velocidade != null) append(" · $velocidade")
+                            if (etaInSeconds > 0) append(" · restante ${etaInSeconds}s")
+                        }
+                    } else {
+                        statusText.text = "Processando / convertendo..."
+                    }
                 }
             }
+        } finally {
+            if (processoAtualId == id) processoAtualId = null
         }
     }
 
@@ -1311,6 +1422,11 @@ class MainActivity : Activity() {
         ultimoAudioOnly = audioOnly
         setControlsEnabled(false)
         btnRetry.visibility = View.GONE
+        btnPausar.visibility = View.VISIBLE
+        btnPausar.isEnabled = true
+        btnPausar.text = "Pausar"
+        iconeNoBotao(btnPausar, R.drawable.ic_pause, SUAVE, 18)
+        ultimoProgresso = 0
         progressBar.progress = 0
         mostrarEstado(
             (if (audioOnly) "Preparando áudio MP3..." else "Preparando vídeo MP4...") +
@@ -1393,6 +1509,22 @@ class MainActivity : Activity() {
                 atualizarRotulosOpcoes()
                 mostrarHistorico()
             } catch (e: Exception) {
+                if (pausandoDownload) {
+                    // Pausa pedida por ele: o .part fica e Continuar retoma
+                    // de onde parou (--continue). Nao e erro.
+                    pausandoDownload = false
+                    pausadoUrl = rawUrl
+                    pausadoAudio = audioOnly
+                    mostrarEstado(
+                        "Pausado em $ultimoProgresso%. Toque em Continuar para retomar de onde parou."
+                    )
+                    btnPausar.visibility = View.VISIBLE
+                    btnPausar.isEnabled = true
+                    btnPausar.text = "Continuar"
+                    iconeNoBotao(btnPausar, R.drawable.ic_play, SUAVE, 18)
+                    return@launch
+                }
+                btnPausar.visibility = View.GONE
                 mostrarEstado(mensagemErroCurta(e) + " O que já baixou fica guardado para continuar.")
                 ultimoAudioOnly = audioOnly
                 btnRetry.visibility = View.VISIBLE
@@ -1400,6 +1532,7 @@ class MainActivity : Activity() {
                 filaDownloads.addFirst(rawUrl to audioOnly)
                 atualizarRotulosOpcoes()
             } finally {
+                if (sucesso) btnPausar.visibility = View.GONE
                 if (sucesso) workDir.deleteRecursively()
                 isDownloading = false
                 setControlsEnabled(true)
@@ -1654,7 +1787,7 @@ class MainActivity : Activity() {
             elevation = dp(2).toFloat()
             setPadding(dp(14), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
             ).apply { bottomMargin = dp(10) }
             setOnClickListener { acao() }
         }
@@ -1676,11 +1809,14 @@ class MainActivity : Activity() {
         textos.addView(TextView(this).apply {
             text = titulo
             estilo(15.5f, TEXTO, 600)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
         textos.addView(TextView(this).apply {
             text = subtitulo
             estilo(12.5f, APAGADO, 400)
-            setLineSpacing(0f, 1.25f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(2), 0, 0)
         })
         linha.addView(textos)
@@ -1757,8 +1893,8 @@ class MainActivity : Activity() {
         })
         if (temPasta) {
             pagina.addView(linhaOpcao(
-                R.drawable.ic_folder, "Voltar para Downloads/Baixar",
-                "Desfaz a pasta escolhida"
+                R.drawable.ic_folder, "Voltar para Downloads",
+                "Pasta padrão: Downloads/Baixar"
             ) {
                 prefs.edit().remove("pasta_uri").apply()
                 abrirConfiguracoes()
@@ -1767,7 +1903,7 @@ class MainActivity : Activity() {
         pagina.addView(linhaOpcao(
             R.drawable.ic_storage, "Espaço livre no celular",
             String.format(Locale.US, "%.1f GB livres", espacoLivreGb()),
-            "1.9"
+            "2.0"
         ) { })
         mostrarPagina("configuracoes", pagina)
     }
